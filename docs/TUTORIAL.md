@@ -56,10 +56,12 @@ as the cases.
 
 ```
 portgauge skeleton
+cargo fetch --manifest-path rust/Cargo.toml          # first time only: downloads serde_json
 ```
 
 This writes one signature-only Rust file per row from `graph/*.json` (types are never guessed; you wrote them) and adds the modules to
-`rust/src/lib.rs`. An existing body is never overwritten.
+`rust/src/lib.rs`. An existing body is never overwritten. From here on every build runs offline, so code written by a model cannot pull in
+packages.
 
 ## 5. Convert
 
@@ -73,13 +75,12 @@ marks the row passed. **No model is called.** `status` shows how each row was so
 
 ```
 portgauge status
-# ladder (latest per row): std-one-to-one 1, library-mapping 1; stuck/blocked 0; ... solved without a model 1.0
+# ladder (latest per row): std-one-to-one 1, library-mapping 1, cheap-model 1; stuck/blocked 0; ... solved without a model 0.667
 ```
 
-`hypot` calls `math.sqrt`, which the table does not cover as a whole function body, so the batch run stops there for lack of a model.
-Give it one in `portgauge.toml` (`[convert] cheap = "claude"`, or `agy`, or `cmd:<name>` for your own command) and run the same command
-again: PortGauge builds a conversion card from the function, the golden cases and the relevant knowledge rows, asks the model, and feeds
-compile errors and golden differences back for up to three rounds.
+`hypot` calls `math.sqrt`, which the table does not cover as a whole function body, so this one goes to the model named by `--adapter`
+(`claude`, `agy`, or `cmd:<name>` for your own command): PortGauge builds a conversion card from the function, the golden cases and the
+relevant knowledge rows, asks the model, and feeds compile errors and golden differences back for up to three rounds.
 
 ## 6. Check the result yourself
 

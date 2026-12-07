@@ -18,5 +18,11 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal
+      - name: Download the Rust package the tests build against (the tests themselves run offline)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/seed/src" && cd "$RUNNER_TEMP/seed" && touch src/lib.rs
+          printf '[package]\nname = "seed"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nserde_json = "1"\n' > Cargo.toml
+          cargo fetch
       - name: Unit tests (standard library only, no model is called)
         run: python -W ignore -m unittest discover -s tests

@@ -91,7 +91,8 @@ def check(workspace, key, offline=True, target_dir=None):
         seen.add(sig)
         mine.append(d)
     if not parsed_any and r.returncode != 0:
-        raise PortGaugeError("cargo produced no parsable output: " + r.stderr.strip()[:300], 2)
+        hint = f" -> run `cargo fetch` once in {workspace}" if "offline" in r.stderr else ""
+        raise PortGaugeError("cargo produced no parsable output: " + r.stderr.strip()[:300] + hint, 2)
     errs = [d for d in mine if d["level"] == "error"]
     # cargo failing with no error located in this file and none elsewhere means the environment broke, not a green check
     if r.returncode != 0 and not errs and other == 0:

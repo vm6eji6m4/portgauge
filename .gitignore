@@ -5,3 +5,5 @@ portgauge.db
 /rust/target/
 /target/
 .jobs/
+build/
+*.egg-info/

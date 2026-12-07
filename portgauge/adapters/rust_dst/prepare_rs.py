@@ -68,6 +68,7 @@ def write_manifest(workspace, name, deps, force=False):
     Returns {file, action}: created | kept."""
     p = os.path.join(workspace, "Cargo.toml")
     if os.path.isfile(p) and not force:
+        fetch_deps(workspace)
         return {"file": p, "action": "kept"}
     os.makedirs(os.path.join(workspace, "src"), exist_ok=True)
     lines = ["[package]", f'name = "{name}"', 'version = "0.0.0"', 'edition = "2021"', "", "[dependencies]"]
@@ -77,7 +78,26 @@ def write_manifest(workspace, name, deps, force=False):
     lib = os.path.join(workspace, "src", "lib.rs")
     if not os.path.isfile(lib):
         open(lib, "w", encoding="utf-8", newline="\n").close()
+    fetch_deps(workspace)
     return {"file": p, "action": "created"}
+
+
+def fetch_deps(workspace):
+    """Later builds run with --offline, so code a model wrote cannot pull in packages. On a machine that never downloaded the base
+    packages that would fail, so download what the manifest needs, once, before any model is called."""
+    import subprocess
+    from . import find_cargo
+    from ...core.db import PortGaugeError
+    try:
+        cargo = find_cargo()
+    except PortGaugeError:
+        return  # prepare itself does not need cargo; check and pair report the missing toolchain
+    if subprocess.run([cargo, "fetch", "--offline"], cwd=workspace, capture_output=True).returncode == 0:
+        return
+    r = subprocess.run([cargo, "fetch"], cwd=workspace, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise PortGaugeError("could not download the Rust packages the converted project needs (is the network available?): "
+                             + (r.stderr or "").strip()[-300:], 2)
 
 
 def write_state_module(workspace, states):
