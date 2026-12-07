@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.db
+portgauge.db
+/rust/target/
+/target/
+.jobs/

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "portgauge"
+version = "0.0.1"
+description = "A step-by-step flow and bookkeeping CLI for converting Python code to Rust"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+portgauge = "portgauge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["portgauge*"]
+
+[tool.setuptools.package-data]
+portgauge = ["knowledge/*/*.tsv"]

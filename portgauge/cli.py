@@ -1,0 +1,639 @@
+"""portgauge command line. Thin shell over portgauge.core; every command supports --json and returns a non-zero exit code on failure.
+
+Exit codes: 0 ok, 1 data problem, 2 usage/environment, 3 scanned/input empty.
+"""
+import argparse
+import json
+import os
+import sys
+
+from . import config
+from .adapters import source_adapter, target_adapter
+from .core import db as D
+from .core import kb as K
+from .core import lib as L
+
+
+def _by(args_list):
+    if "--by" in args_list:
+        j = args_list.index("--by")
+        by = args_list[j + 1]
+        return by, args_list[:j] + args_list[j + 2:]
+    return "?", args_list
+
+
+def _kv(items):
+    out = {}
+    for x in items:
+        if "=" not in x:
+            raise D.PortGaugeError(f"expected field=value, got {x!r}", 2)
+        k, v = x.split("=", 1)
+        out[k] = v
+    return out
+
+
+def _emit(args, data, text=None):
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+    elif text is not None:
+        print(text)
+    else:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+
+
+def cmd_init(args):
+    p = os.path.join(os.path.abspath(args.dir), "portgauge.toml")
+    if os.path.exists(p):
+        raise D.PortGaugeError(f"{p} already exists", 1)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(config.DEFAULT)
+    _emit(args, {"created": p}, f"created {p}")
+
+
+def cmd_inventory(args):
+    cfg = config.load(args.config)
+    sub, rest = args.sub, args.rest
+    if sub == "build":
+        ad = source_adapter(cfg["source_lang"])
+        rows, rep = ad.enumerate_source(cfg)
+        if rep["files_scanned"] == 0:
+            raise D.PortGaugeError("scanned 0 files; check scan_dirs in portgauge.toml (0 scanned is not a pass)", 3)
+        res = D.build(cfg["db"], cfg["source_root"], rows, {"source_lang": cfg["source_lang"], "target_lang": cfg["target_lang"]})
+        res["scan"] = rep
+        _emit(args, res, f"built {res['counts']} files_scanned={rep['files_scanned']} failed={len(rep['files_failed'])} "
+                         f"human_restored={res['human_rows_restored']} lost={len(res['human_rows_lost'])} dup={res['duplicate_keys']}")
+        if rep["files_failed"] or res["human_rows_lost"]:
+            return 1
+        return 0
+    c = D.connect(cfg["db"])
+    try:
+        if sub == "summary":
+            data = D.summary(c)
+            _emit(args, data, "\n".join(f"{t}: total {v['total']}, undecided {v['undecided']}" for t, v in data.items()))
+        elif sub == "todo":
+            rows = D.todo(c, rest[0] if rest else "functions")
+            _emit(args, rows, "\n".join(f"{r['id']}\t{r['key_text']}\t{r['scope_auto']}" for r in rows) or "(none)")
+        elif sub == "set":
+            by, r2 = _by(rest[2:])
+            data = D.set_fields(c, rest[0], int(rest[1]), _kv(r2), by)
+            _emit(args, data, f"ok {data['table']} {data['id']} last_by={by}")
+        elif sub == "add":
+            by, r2 = _by(rest[1:])
+            data = D.add_row(c, rest[0], _kv(r2), by)
+            _emit(args, data, f"ok add {data['table']} {data['key_text']} source=manual")
+        elif sub == "reference":
+            data = D.set_reference(c, rest[0], rest[1], " ".join(rest[2:]))
+            _emit(args, data, f"reference {data['table']}={data['reference']}")
+        elif sub == "orphans":
+            rows = {t: [dict(r) for r in c.execute(f"select id,key_text,{D.scope_col(c, t)} as scope_auto from {t} where {D.scope_col(c, t)}!='' and target_card=''")]
+                    for t in D.TABLES}
+            _emit(args, rows)
+        elif sub == "sql":
+            cols, rows = D.select_only(c, rest[0])
+            _emit(args, {"columns": cols, "rows": rows}, "\t".join(cols) + "\n" + "\n".join("\t".join(str(x) for x in r) for r in rows))
+        else:
+            raise D.PortGaugeError(f"unknown inventory subcommand {sub!r}", 2)
+    finally:
+        c.close()
+    return 0
+
+
+def cmd_record(args):
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        by, rest = _by(args.rest)
+        data = D.record(c, args.cmd, args.key, _kv(rest), by)
+        _emit(args, data, f"ok {data['table']} {data['key_text']}" + (f" | {data['hint']}" if data.get("hint") else ""))
+    finally:
+        c.close()
+    return 0
+
+
+def cmd_status(args):
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        cov = D.coverage(c)
+        summ = D.summary(c)
+        layers = D.layers(c)
+        lines = [f"layers (functions): row-passed {layers['row-passed']}, swapped {layers['swapped']}, other {layers['other']}, "
+                 f"stale verifications {layers['stale_verifications']}"]
+        for t, v in cov.items():
+            pct = "n/a" if v["coverage"] is None else f"{v['coverage']:.1%}"
+            lines.append(f"coverage {t}: {v['enumerated']}/{v['reference']} {pct} [{v['state']}]")
+        for t, v in summ.items():
+            lines.append(f"{t}: total {v['total']}, undecided {v['undecided']}, status {v['status']}")
+        if any(v["state"] != "complete" for v in cov.values()):
+            lines.append("WARNING: enumeration coverage is not proven complete; calls may be missing from the inventory")
+        from .core import ladder as LD
+        D.ensure_aux(c)
+        lad = LD.stats(c)
+        tc = LD.table_coverage(cfg, c)
+        lines.append("ladder (latest per row): " + ", ".join(f"{k} {v}" for k, v in lad["by_stage"].items() if v)
+                     + f"; stuck/blocked {lad['stuck_or_blocked']}; reuse rate {lad['reuse_rate']}; solved without a model {lad['no_model_rate']}")
+        pct = "n/a" if tc["coverage"] is None else f"{tc['coverage']:.1%}"
+        lines.append(f"equivalents-table coverage: {tc['covered']}/{tc['distinct_packages']} external packages {pct}"
+                     + ("; most-called without a row: " + ", ".join(f"{m['package']}({m['calls']})" for m in tc["missing_top"]) if tc["missing_top"] else ""))
+        data = {"coverage": cov, "layers": layers, "tables": summ, "ladder": lad, "table_coverage": tc}
+        try:
+            us = target_adapter(cfg["target_lang"]).usage(cfg)
+            data["build_dirs"] = us
+            lines.append(f"build dirs made by portgauge: {_gb(us['portgauge_targets_bytes'])} (limit {_gb(us['limit_bytes'])}); "
+                         f"global toolchain cache (report only): {_gb(us['cargo_global_cache_bytes'])}")
+        except D.PortGaugeError:
+            pass
+        _emit(args, data, "\n".join(lines))
+    finally:
+        c.close()
+    return 0
+
+
+def cmd_lib(args):
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        sub, rest = args.sub, args.rest
+        if sub == "defaults":
+            if len(rest) < 2:
+                raise D.PortGaugeError("usage: lib defaults <package> <function> [--file rel/path.py]", 2)
+            fl = rest[rest.index("--file") + 1] if "--file" in rest else None
+            ad = source_adapter(cfg["source_lang"])
+            try:
+                params, path = ad.lib_defaults(rest[0], rest[1], fl)
+            except (ValueError, OSError, SyntaxError) as e:
+                raise D.PortGaugeError(str(e), 1)
+            res = L.put_defaults(c, rest[0], rest[1], params)
+            res["source_file"] = path
+            _emit(args, res, f"{res['package']}.{res['function']}: {res['params']} defaults, project call rows {res['project_call_rows']}, "
+                             f"added {res['added']} updated {res['updated']}")
+        elif sub == "internals":
+            if not rest:
+                raise D.PortGaugeError("usage: lib internals <file.tsv> [--root DIR] | lib internals --check [--root DIR]", 2)
+            root = rest[rest.index("--root") + 1] if "--root" in rest else cfg["source_root"]
+            if rest[0] == "--check":
+                res = L.check_internals(c, root)
+                _emit(args, res, f"checked {res['checked']} anchors, drift {len(res['drift'])}")
+                return 1 if res["drift"] else 0
+            res = L.import_internals(c, rest[0], root)
+            _emit(args, res, f"imported {res['imported']}, rejected {len(res['rejected_anchor_mismatch'])}")
+            return 1 if res["rejected_anchor_mismatch"] else 0
+        else:
+            raise D.PortGaugeError(f"unknown lib subcommand {sub!r}", 2)
+    finally:
+        c.close()
+    return 0
+
+
+def cmd_kb(args):
+    cfg = config.load(args.config)
+    pair, dirs = K.dirs_for(cfg)
+    sub, term = args.sub, " ".join(args.rest)
+    if not term:
+        raise D.PortGaugeError("usage: kb semantics|equiv|search <term>", 2)
+    if sub == "search":
+        res = K.search(dirs, term)
+        text = "\n".join(f"[{h['kind']}] " + (h.get("topic") or h.get("py_side", "")) for h in res["hits"]) or res["note"]
+    else:
+        kind = "semantics" if sub == "semantics" else "equivalents"
+        res = K.lookup(kind, dirs, term, K.source_col(cfg) if kind == "equivalents" else None)
+        text = "\n\n".join("\n".join(f"{k}: {v}" for k, v in r.items()) for r in res["rows"]) or res["note"]
+    _emit(args, res, text)
+    return 0 if res["found"] else 1
+
+
+def cmd_stale(args):
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        rows = D.stale(c)
+        _emit(args, rows, "\n".join(f"{r['key_text']}\t{r['kind']}\t{r['result']}" for r in rows) or "(no stale verifications)")
+    finally:
+        c.close()
+    return 0
+
+
+def cmd_db(args):
+    cfg = config.load(args.config)
+    if args.sub == "backup":
+        import shutil
+        import time
+        dst = cfg["db"] + ".bak_" + time.strftime("%Y%m%d_%H%M%S")
+        shutil.copy(cfg["db"], dst)
+        _emit(args, {"backup": dst}, f"backup {dst}")
+    elif args.sub == "doctor":
+        c = D.connect(cfg["db"])
+        try:
+            probs = {t: c.execute(f"select count(*)-count(distinct key_text) from {t}").fetchone()[0] for t in D.TABLES}
+            _emit(args, {"duplicate_keys": probs}, f"duplicate keys: {probs}")
+            return 1 if any(probs.values()) else 0
+        finally:
+            c.close()
+    return 0
+
+
+def cmd_scan(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    scope = args.scope or cfg["target_workspace"]
+    allow = args.allow or os.path.join(cfg["target_workspace"], "scan_allow.toml")
+    res = T.scan(scope, allow)
+    n = len(res["hits"])
+    lines = [f"scanned {res['files_scanned']} files: {n} hits, {len(res['suspected'])} suspected (string/comment), {len(res['allowed'])} allowed"]
+    lines += [f"  HIT {h['rule']} {h['at']}" for h in res["hits"]]
+    lines += [f"  suspected {h['rule']} {h['at']}" for h in res["suspected"]]
+    _emit(args, res, "\n".join(lines))
+    return 1 if n else 0
+
+
+def cmd_check(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    res = T.check(cfg["target_workspace"], args.key, offline=not args.online)
+    if args.record:
+        c = D.connect(cfg["db"])
+        try:
+            kv = {"round": str(args.round), "result": "pass" if res["ok"] else "fail"}
+            if args.model:
+                kv["model"] = args.model
+            if res["fingerprint"]:
+                kv["fingerprint"] = res["fingerprint"]
+                kv["error_codes"] = ",".join(sorted({d["code"] for d in res["diagnostics"] if d["code"]}))
+            rec = D.record(c, "attempt", args.key, kv, "check")
+            if res["ok"]:
+                D.record(c, "verify", args.key, {"kind": "check", "result": "pass", "evidence": "target_sha256=" + res["target_sha256"]}, "check")
+        finally:
+            c.close()
+        if rec.get("hint"):
+            res["hint"] = rec["hint"]
+        res["fingerprint_seen"] = rec.get("fingerprint_seen", 0)
+    txt = ("ok" if res["ok"] else "FAIL") + f" {res['file']} ({res['seconds']}s, other-file errors {res['other_file_errors']})"
+    txt += "".join(f"\n  {d['level']} {d['code']} {d['at']} {d['message']}" for d in res["diagnostics"])
+    _emit(args, res, txt)
+    return 0 if res["ok"] else 1
+
+
+def cmd_golden(args):
+    from .core import golden as G
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        with open(args.inputs, encoding="utf-8") as f:
+            inputs = json.load(f)
+        extra = {}
+        for opt, name in ((args.raises, "raise_inputs"), (args.overflow, "overflow_inputs")):
+            if opt:
+                with open(opt, encoding="utf-8") as f:
+                    extra[name] = json.load(f)
+        res = G.record(cfg, c, source_adapter(cfg["source_lang"]), args.key, inputs, args.compare, args.tol, **extra)
+    finally:
+        c.close()
+    _emit(args, res, f"recorded {res['cases']} cases in {res['case_files']} files -> {res['dir']}")
+    return 0
+
+
+def cmd_pair(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    c = D.connect(cfg["db"])
+    try:
+        res = T.run_pair(cfg, c, args.key, release=args.release)
+        if args.record:
+            kv = {"round": str(args.round), "result": "pass" if res["ok"] else "fail"}
+            if args.model:
+                kv["model"] = args.model
+            D.record(c, "attempt", args.key, kv, "pair")
+            D.record(c, "verify", args.key, {"kind": "pair", "result": "pass" if res["ok"] else "fail",
+                                              "evidence": "target_sha256=" + res["target_sha256"]}, "pair")
+    finally:
+        c.close()
+    txt = f"{'ok' if res['ok'] else 'FAIL'} {res['cases_passed']}/{res['cases_total']} cases ({res['seconds']}s)" + (" [release, overflow-checks on]" if res.get("release") else "")
+    if res["first_diff"]:
+        fd = res["first_diff"]
+        txt += f"\n  first diff {fd['case']} {fd['status']} at {fd['path']}: expected {fd['expected']} | actual {fd['actual']}"
+    _emit(args, res, txt)
+    return 0 if res["ok"] else 1
+
+
+def cmd_row_pass(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    target = T.target_file(cfg["target_workspace"], args.key)
+    sc = T.scan(target, os.path.join(cfg["target_workspace"], "scan_allow.toml"))
+    if sc["hits"]:
+        raise D.PortGaugeError("row-pass refused: scan hits " + ", ".join(f"{h['rule']}@{h['at']}" for h in sc["hits"]), 1)
+    c = D.connect(cfg["db"])
+    try:
+        res = D.row_pass(c, args.key, T.file_sha(cfg["target_workspace"], args.key), args.by)
+    finally:
+        c.close()
+    _emit(args, res, f"row-passed {args.key}")
+    return 0
+
+
+def _gb(n):
+    return f"{n / (1 << 30):.2f} GB" if n >= (1 << 20) else f"{n} B"
+
+
+def cmd_convert(args):
+    from .core import convert as CV
+    cfg = config.load(args.config)
+    cheap = args.adapter or cfg["convert"]["cheap"]
+    if not cheap:
+        raise D.PortGaugeError("--adapter is required (or set [convert] cheap): the source code is sent to that model, so it is never chosen for you", 2)
+    decision = args.decision_adapter or cfg["convert"]["decision"]
+    left = []
+    if args.key:
+        keys = [args.key]
+    else:
+        c = D.connect(cfg["db"])
+        try:
+            keys = CV.select_batch(c, args.retry_stuck)
+            left = [] if args.retry_stuck else CV.stuck_rows(c)
+        finally:
+            c.close()
+    if not keys:
+        raise D.PortGaugeError("no rows to convert (set target_replace=yes on rows first)", 3)
+    dry = args.dry_run or (args.batch and not args.yes)
+    res = CV.run(cfg, keys, cheap, decision, args.max_rounds, args.jobs, args.overwrite, dry)
+    lines = []
+    for r in res["results"]:
+        lines.append(f"{r['status']:<10} {r['key']}  rounds={r.get('rounds', 0)} {r.get('seconds', 0)}s"
+                     + (f"  {r['reason']}" if r.get("reason") else "")
+                     + (f"  card={r['card_chars']} chars" if r.get("card_chars") else ""))
+    for k, why in left:
+        lines.append(f"left out    {k}  stuck: {why[:120]}  (--retry-stuck to try again)")
+    if args.batch and not args.yes and not args.dry_run:
+        lines.append("(batch without --yes: dry run only; nothing was sent to a model)")
+    cl = res.get("clean")
+    if cl:
+        lines.append(f"auto-clean: removed {len(cl['cleaned'])} build dirs, freed {_gb(cl['freed_bytes'])}: "
+                     + ", ".join(x["path"] + " " + _gb(x["bytes"]) for x in cl["cleaned"]))
+    _emit(args, res, "\n".join(lines))
+    return 0 if res["stuck"] == 0 and res["blocked"] == 0 else 1
+
+
+def cmd_clean(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    limit = None if args.all else int(cfg["convert"]["target_limit_gb"] * (1 << 30))
+    res = T.clean(cfg["target_workspace"], limit, args.dry_run)
+    lines = [f"{'would clean' if args.dry_run else 'cleaned'} {x['path']} ({_gb(x['bytes'])})" for x in res["cleaned"]]
+    lines += [f"skipped (not created by portgauge): {x}" for x in res["skipped_not_ours"]]
+    lines.append(f"before {_gb(res['before_bytes'])}, after {_gb(res['after_bytes'])}, freed {_gb(res['freed_bytes'])}")
+    _emit(args, res, "\n".join(lines))
+    return 0
+
+
+def cmd_paths(args):
+    from .core import golden as G
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    sl = G.slug(args.key)
+    res = {"slug": sl, "graph": os.path.join(cfg["graph"], sl + ".json"), "target_file": T.target_file(cfg["target_workspace"], args.key)}
+    _emit(args, res, "\n".join(f"{k}: {v}" for k, v in res.items()))
+    return 0
+
+
+def cmd_skeleton(args):
+    cfg = config.load(args.config)
+    T = target_adapter(cfg["target_lang"])
+    if args.key:
+        keys = [args.key]
+    else:
+        c = D.connect(cfg["db"])
+        try:
+            keys = [r[0] for r in c.execute("select key_text from functions where target_replace='yes' order by id")]
+        finally:
+            c.close()
+    if not keys:
+        raise D.PortGaugeError("no rows to build skeletons for (set target_replace=yes, or pass --key)", 3)
+    out, bad = [], 0
+    for k in keys:
+        try:
+            g = T.load_graph(cfg, k)
+            r = T.write_skeleton(cfg["target_workspace"], k, g)
+            out.append(dict(r, key=k))
+        except D.PortGaugeError as e:
+            if e.code == 2:
+                raise
+            bad += 1
+            out.append({"key": k, "action": "refused", "reason": str(e)})
+    _emit(args, {"results": out, "refused": bad}, "\n".join(f"{r['action']:<9} {r['key']}  {r.get('file') or r.get('reason')}" for r in out))
+    return 1 if bad else 0
+
+
+def cmd_run(args):
+    from .core import run as R
+    cfg = config.load(args.config)
+    adapter = args.adapter or cfg["convert"]["cheap"]
+    if not adapter:
+        raise D.PortGaugeError("--adapter is required (or set [convert] cheap): the source code is sent to that model, so it is never chosen for you", 2)
+    done = R.run(cfg, adapter, args.decision_adapter or cfg["convert"]["decision"], args.budget_cheap, args.budget_wall_s, args.resume,
+                 args.max_rounds, args.jobs, args.state_mode, args.retry_stuck)
+    _emit(args, done, f"{done['end']}  model calls={done['model_calls']} cache hits={done['cache_hits']}  report: {done['report']}"
+          + (f"\n{done['note']}" if done["note"] else ""))
+    return done["returncode"]
+
+
+def cmd_prepare(args):
+    from .core import prepare as P
+    cfg = config.load(args.config)
+    c = D.connect(cfg["db"])
+    try:
+        res = P.prepare(cfg, c, source_adapter(cfg["source_lang"]), target_adapter(cfg["target_lang"]), args.key or None, args.state_mode,
+                        args.max_cases, not args.no_record, args.force, args.package_name)
+    finally:
+        c.close()
+    lines = [f"prepared {len(res['prepared'])}, refused {len(res['refused'])}, manifest {res['manifest']['action'] if res['manifest'] else '-'}, deps {sorted(res['deps'])}"]
+    lines += [f"  ok      {p['key']}  ({', '.join(p['params'])}) -> {p['returns']}  cases={p['cases']} dropped={p['dropped_inputs']}"
+              + (f" state={p['state']}" if p["state"] else "") + (f" constants={p['constants']}" if p["constants"] else "") for p in res["prepared"]]
+    lines += [f"  refused {r['key']}  {r['reason']}" for r in res["refused"]] + [f"  note    {n}" for n in res["notes"]]
+    _emit(args, res, "\n".join(lines))
+    return 0 if res["prepared"] else 3
+
+
+def _options_after_sub(args):
+    """`rest` takes everything after the sub-command, so `hybrid build --python X` would hide --python from the parser: read leading options from it."""
+    rest = list(args.rest)
+    while rest and rest[0].startswith("--"):
+        name, eq, val = rest[0][2:].partition("=")
+        dest = name.replace("-", "_")
+        if dest == "plant":
+            args.plant = True
+            rest.pop(0)
+            continue
+        if dest not in ("python", "maturin", "cwd", "path", "plant_limit"):
+            break
+        if not eq and len(rest) < 2:
+            raise D.PortGaugeError(f"--{name} needs a value", 2)
+        val = val if eq else rest[1]
+        del rest[:1 if eq else 2]
+        if dest == "path":
+            args.path = (args.path or []) + [val]
+        else:
+            setattr(args, dest, int(val) if dest == "plant_limit" else val)
+    args.rest = rest
+
+
+def cmd_hybrid(args):
+    from .core import hybrid as H
+    _options_after_sub(args)
+    cfg = config.load(args.config)
+    if args.sub == "build":
+        if not args.python or not args.maturin:
+            raise D.PortGaugeError("hybrid build needs --python (the interpreter the tests use) and --maturin (path to the builder)", 2)
+        res = H.build(cfg, args.python, args.maturin)
+        _emit(args, res, f"swapped {len(res['swapped'])}, left out {len(res['left_out'])}; package dir {res['pkg']}\n"
+              + "\n".join(f"  left out {x['key']}: {x['reason']}" for x in res["left_out"][:30]))
+        return 0
+    if args.sub == "switch":
+        if len(args.rest) != 2:
+            raise D.PortGaugeError("usage: hybrid switch <key|default> native|python", 2)
+        sw = H.switch(cfg, args.rest[0], args.rest[1])
+        _emit(args, sw, json.dumps(sw))
+        return 0
+    if args.sub == "check":
+        if not args.python:
+            raise D.PortGaugeError("hybrid check needs --python (an interpreter that has the project's test runner)", 2)
+        res = H.check(cfg, args.python, args.rest, args.cwd or cfg["source_root"], [os.path.join(cfg["source_root"], x) for x in (args.path or [])],
+                      args.plant, args.plant_limit)
+        c, h = res["control"], res["hybrid"]
+        line = (f"{'OK' if res['ok'] else 'NOT OK'}  control {c['passed']}/{c['tests']} passed ({c['seconds']}s)  hybrid {h['passed']}/{h['tests']} passed ({h['seconds']}s)  "
+                f"missing {len(res['missing_tests'])} extra {len(res['extra_tests'])} changed {len(res['changed_outcomes'])}  "
+                f"exercised {sum(1 for v in res['functions'].values() if v['exercised'])}/{len(res['functions'])}")
+        _emit(args, res, line)
+        return 0 if res["ok"] else 1
+    raise D.PortGaugeError("unknown hybrid command", 2)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="portgauge", description="source-to-target code conversion flow tool (measure the port, prove the gain)")
+    p.add_argument("--config", help="path to portgauge.toml (default: search upward)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    sp = p.add_subparsers(dest="top", required=True)
+    a = sp.add_parser("init", help="create portgauge.toml")
+    a.add_argument("dir", nargs="?", default=".")
+    a.set_defaults(fn=cmd_init)
+    a = sp.add_parser("inventory", help="build|summary|todo|set|add|orphans|sql")
+    a.add_argument("sub", choices=["build", "summary", "todo", "set", "add", "reference", "orphans", "sql"])
+    a.add_argument("rest", nargs=argparse.REMAINDER)
+    a.set_defaults(fn=cmd_inventory)
+    for name in ("verify", "attempt"):
+        a = sp.add_parser(name, help=f"record a {name} entry: <key_text> field=value ... [--by NAME]")
+        a.add_argument("key")
+        a.add_argument("rest", nargs=argparse.REMAINDER)
+        a.set_defaults(fn=cmd_record, cmd=name)
+    a = sp.add_parser("lib", help="defaults|internals")
+    a.add_argument("sub", choices=["defaults", "internals"])
+    a.add_argument("rest", nargs=argparse.REMAINDER)
+    a.set_defaults(fn=cmd_lib)
+    a = sp.add_parser("kb", help="semantics|equiv|search <term>: knowledge-table lookup")
+    a.add_argument("sub", choices=["semantics", "equiv", "search"])
+    a.add_argument("rest", nargs=argparse.REMAINDER)
+    a.set_defaults(fn=cmd_kb)
+    a = sp.add_parser("status", help="progress and enumeration coverage")
+    a.set_defaults(fn=cmd_status)
+    a = sp.add_parser("stale", help="verifications whose function body changed since")
+    a.set_defaults(fn=cmd_stale)
+    a = sp.add_parser("scan", help="text scan of generated target files for unfinished or unsafe constructs")
+    a.add_argument("--scope")
+    a.add_argument("--allow")
+    a.set_defaults(fn=cmd_scan)
+    a = sp.add_parser("check", help="compile-check one row; only that row's file diagnostics")
+    a.add_argument("--key", required=True)
+    a.add_argument("--record", action="store_true", help="write an attempt (and a check verification when green)")
+    a.add_argument("--round", type=int, default=1)
+    a.add_argument("--model")
+    a.add_argument("--online", action="store_true", help="allow the target toolchain network access (default: offline)")
+    a.set_defaults(fn=cmd_check)
+    a = sp.add_parser("golden", help="record: call the SOURCE function on inputs and store expected outputs")
+    a.add_argument("sub", choices=["record"])
+    a.add_argument("--key", required=True)
+    a.add_argument("--inputs", required=True, help="JSON file: list of positional-argument lists")
+    a.add_argument("--raises", help="JSON file: inputs on which the source raises (error cases: the converted function must not return normally)")
+    a.add_argument("--overflow", help="JSON file: inputs whose exact result does not fit a 64-bit integer (error cases)")
+    a.add_argument("--compare", default="exact", choices=["exact", "parsed_json", "float_tol"])
+    a.add_argument("--tol", type=float, default=0.0)
+    a.set_defaults(fn=cmd_golden)
+    a = sp.add_parser("pair", help="run the golden cases against the converted function")
+    a.add_argument("--release", action="store_true", help="optimised build with overflow-checks on (the build that ships)")
+    a.add_argument("--key", required=True)
+    a.add_argument("--record", action="store_true")
+    a.add_argument("--round", type=int, default=1)
+    a.add_argument("--model")
+    a.set_defaults(fn=cmd_pair)
+    a = sp.add_parser("row-pass", help="set status row-passed (needs green check + pair on the current source and target file)")
+    a.add_argument("--key", required=True)
+    a.add_argument("--by", default="gate")
+    a.set_defaults(fn=cmd_row_pass)
+    a = sp.add_parser("convert", help="AI conversion loop: card -> model -> scan/check/golden -> feedback -> retry")
+    a.add_argument("--key")
+    a.add_argument("--batch", action="store_true", help="all rows with target_replace=yes not yet done (dry run unless --yes)")
+    a.add_argument("--adapter", help="model adapter for the cheap rounds (claude | agy | cmd:<name>); required")
+    a.add_argument("--decision-adapter", help="optional adapter consulted once in the last round, only to write a rule")
+    a.add_argument("--max-rounds", type=int)
+    a.add_argument("--jobs", type=int)
+    a.add_argument("--overwrite", action="store_true", help="also replace a hand-written body")
+    a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--yes", action="store_true", help="confirm a --batch run")
+    a.add_argument("--retry-stuck", action="store_true", help="--batch: include rows marked stuck (skipped otherwise, and listed)")
+    a.set_defaults(fn=cmd_convert)
+    a = sp.add_parser("skeleton", help="write signature-only target files from graph/<slug>.json (never over a filled-in body)")
+    a.add_argument("--key")
+    a.set_defaults(fn=cmd_skeleton)
+    a = sp.add_parser("run", help="inventory -> prepare -> convert -> short report in one command; kill it and --resume")
+    a.add_argument("--adapter", help="model adapter (claude | agy | cmd:<name> | fake); required")
+    a.add_argument("--decision-adapter")
+    a.add_argument("--budget-cheap", type=int, help="most uncached model calls in this run (then end BUDGET)")
+    a.add_argument("--budget-wall-s", type=int, help="wall-time limit in seconds (checked before the model stage)")
+    a.add_argument("--resume", action="store_true", help="continue from .portgauge/run_state.json and the answer cache")
+    a.add_argument("--max-rounds", type=int)
+    a.add_argument("--jobs", type=int)
+    a.add_argument("--state-mode", choices=("param", "lock"), default="param")
+    a.add_argument("--retry-stuck", action="store_true")
+    a.set_defaults(fn=cmd_run)
+    a = sp.add_parser("hybrid", help="build|switch|check: put the converted functions back into the original project (per-function switch)")
+    a.add_argument("sub", choices=["build", "switch", "check"])
+    a.add_argument("rest", nargs=argparse.REMAINDER, help="switch: <key|default> native|python ; check: the test runner's own arguments")
+    a.add_argument("--python", help="interpreter (build: the one that will run the project; check: must have the test runner)")
+    a.add_argument("--maturin", help="path to the builder executable (build)")
+    a.add_argument("--cwd", help="check: working directory of the tests (default: source_root)")
+    a.add_argument("--path", action="append", help="check: directory under source_root to put on the import path (repeatable, e.g. src)")
+    a.add_argument("--plant", action="store_true", help="check: also spoil each swapped function once to learn which ones the original tests watch")
+    a.add_argument("--plant-limit", type=int)
+    a.set_defaults(fn=cmd_hybrid)
+    a = sp.add_parser("prepare", help="generate signature files, golden inputs, manifest and module-state handling from annotations, docstrings and call sites")
+    a.add_argument("--key", action="append", help="only this row (repeatable); default: every top-level public function")
+    a.add_argument("--state-mode", choices=("param", "lock"), default="param", help="mutable module-level state: pass in (fresh per case) or shared lock-guarded static")
+    a.add_argument("--max-cases", type=int, default=200)
+    a.add_argument("--no-record", action="store_true", help="do not record golden cases yet")
+    a.add_argument("--force", action="store_true", help="overwrite an existing manifest")
+    a.add_argument("--package-name", default="converted", help="package name written into the manifest")
+    a.set_defaults(fn=cmd_prepare)
+    a = sp.add_parser("clean", help="remove build directories PortGauge created (the toolchain's own clean); nothing else")
+    a.add_argument("--all", action="store_true", help="remove all of them (default: oldest first until under the limit)")
+    a.add_argument("--dry-run", action="store_true")
+    a.set_defaults(fn=cmd_clean)
+    a = sp.add_parser("paths", help="print the graph and target file paths of a row")
+    a.add_argument("--key", required=True)
+    a.set_defaults(fn=cmd_paths)
+    a = sp.add_parser("db", help="backup|doctor")
+    a.add_argument("sub", choices=["backup", "doctor"])
+    a.set_defaults(fn=cmd_db)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        rc = args.fn(args)
+        return rc or 0
+    except D.PortGaugeError as e:
+        print(f"portgauge: error: {e}", file=sys.stderr)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

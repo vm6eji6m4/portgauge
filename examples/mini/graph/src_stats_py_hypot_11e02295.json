@@ -1,0 +1,1 @@
+{"target_lang": "rust", "target_fn": "hypot", "params": [{"name": "a", "type": "f64"}, {"name": "b", "type": "f64"}], "returns": "f64"}

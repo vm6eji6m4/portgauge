@@ -1,0 +1,21 @@
+# portgauge.toml - project settings for portgauge
+[project]
+source_lang = "python"
+target_lang = "rust"
+source_root = "."            # directory holding the source code to convert
+scan_dirs = ["src"]            # sub-directories of source_root to scan
+exclude_dirs = [".git", "venv", ".venv", "site-packages", "__pycache__", "target", "node_modules", "tests"]
+
+[paths]
+db = "portgauge.db"
+golden = "golden"
+target_workspace = "rust"      # directory of the generated target-language project
+graph = "graph"
+
+[convert]
+# cheap = "claude"             # model adapter for rounds 1..N-1 (claude | agy | cmd:<name>)
+# decision = "claude"          # optional: consulted once in the last round, only to write a rule
+rounds = 3
+jobs = 3                       # parallel build slots (one re-used build directory each)
+timeout_s = 600
+target_limit_gb = 10           # build directories above this total are cleaned (oldest first) after a run

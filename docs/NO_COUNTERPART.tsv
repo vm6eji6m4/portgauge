@@ -1,0 +1,162 @@
+python_pkg	category	reason	equivalents_row_says
+aiosignal	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+annotated-doc	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+annotated-types	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 型別註記，無對應
+arrow	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	crates.io 的 arrow 是 Apache Arrow 列式格式，與 Python arrow 日期時間套件用途不同，不列對應
+asgiref	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	Python ASGI 規格的參考實作，未找到對應 crate（Rust 以 hyper／tower 等直接處理 HTTP 層）
+ast-serialize	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python AST 序列化工具，無對應 Rust crate
+asttokens	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python AST 與 token 位置對應工具，無對應 Rust crate
+attrs	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Rust 內建 #[derive] 已涵蓋，無需第三方 crate 對應
+awscli	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應（AWS 官方 Python CLI）
+awswrangler	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應（AWS Pandas 整合 Python 套件）
+beartype	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 執行期型別檢查工具，無對應 Rust crate
+billiard	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	無對應（Celery 使用的多行程 pool 分支）；rayon 是執行緒 pool，不算同類
+black	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 程式碼格式化工具，未查到已確認的對應 Rust crate，本次未逐一核對 crates.io 搜尋結果
+blinker	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 上的 blinker 0.1.1 是嵌入式 LED 閃爍庫，與 Python blinker 訊號庫無關。
+boto3-stubs	N	type-stub package: describes another Python package, contains no runtime behaviour	boto3 的型別 stub 套件，無 Rust 對應（AWS SDK 非 stub）
+botocore-stubs	N	type-stub package: describes another Python package, contains no runtime behaviour	無對應（Python 型別 stub）
+build	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應（純 Python 建置前端）
+caio	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	無對應（Python 非同步檔案 I/O，未找到對應 Rust crate）
+cfgv	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	pre-commit 生態的設定驗證工具（Python），未找到對應 crate
+click-didyoumean	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	click 的拼錯建議外掛，無對應 crate
+click-plugins	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	無對應（click 外掛載入工具）
+click-repl	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	Python click 專用的 REPL 外掛，無對應 Rust crate
+cloudpickle	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	Python 物件序列化工具，無對應 crate
+comm	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 比較兩個已排序輸入的工具，Rust 無對應 crate
+cycler	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 上的 cycler 0.3.0 是資料同步結構，與 matplotlib 的 cycler 無關。
+cyclopts	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	無對應（純 Python CLI 框架）
+cython	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應（Python 轉 C 編譯器）
+databricks-sdk	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應（Databricks 的 Python SDK，未找到對應 Rust crate）
+debugpy	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	無對應（Python 專屬除錯器）
+decorator	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Python 裝飾器語法工具，Rust 無對應概念的套件
+deepdiff	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	無對應；未找到 Python 物件深層比對的 Rust crate（純文字 diff 工具不算）
+deprecated	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Python 的 deprecation 裝飾器，Rust 以 #[deprecated] 屬性處理，無對應 crate
+deprecation	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Python 棄用標記裝飾器，Rust 以 #[deprecated] 屬性處理，無 crate 對應
+dill	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	Python 物件序列化擴充（pickle 的增強版），Rust 無對應 crate
+distlib	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 打包內部工具，無對應 crate
+docstring-parser	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python docstring 解析工具，無對應 crate
+docutils	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	Python reStructuredText 處理工具，未找到對應 crate
+editables	N	Python packaging, build, install or environment tool: Rust uses cargo	Python editable 安裝格式工具，無對應 crate
+et-xmlfile	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 專用的串流 XML 寫入工具，無對應 crate
+exceptiongroup	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Python 例外群組回填套件，無對應 crate
+execnet	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	Python 行程間遠端執行工具，Rust 無對應。
+executing	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	純 Python 執行期堆疊分析工具，無對應 Rust crate
+fastapi-cli	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	FastAPI 的命令列工具，無對應 Rust crate
+frozenlist	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+future	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	Python 2/3 相容層，無對應 Rust crate
+google-resumable-media	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	Python 版 resumable upload 工具，Rust 端的續傳上傳包在 google-cloud-storage 內，未找到獨立對應 crate
+googleapis-common-protos	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+griffelib	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 型別與 API 文件分析工具，無對應 Rust crate
+hatchling	N	Python packaging, build, install or environment tool: Rust uses cargo	crates.io 上的 hatchling 為無關專案（Facebook 資料轉 Turtle），不採用
+hf-xet	K	already implemented in Rust and shipped as a Python extension (not on crates.io): use the upstream Rust source or keep the Python binding	docs.rs 回 404，crates.io 無法確認此名稱；上游為 GitHub 專案
+httpcore2	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+httpx2	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+hyperframe	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 查無此 crate（404），HTTP/2 框架層在 Rust 只見於 h2 內部。
+identify	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	pre-commit 生態的檔案型別辨識工具，未找到對應 crate
+importlib-metadata	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+importlib-resources	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	無對應（Python 標準庫 importlib.resources 的回溯移植）
+installer	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應；未找到 Python wheel 安裝器的 Rust crate
+invoke	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 任務執行工具，無可確認的 Rust 對應 crate
+isodate	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 查無此 crate（404），Rust 無已確認的 ISO 8601 duration 對應。
+isort	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	無對應（純 Python import 排序工具）
+jaraco-classes	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	jaraco 系列為 Python 工具函式庫，未找到對應 crate
+jaraco-context	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	jaraco 系列為 Python 工具函式庫，未找到對應 crate
+jaraco-functools	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	jaraco 系列為 Python 工具函式庫，未找到對應 crate
+jedi	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 語言伺服器與自動補全函式庫，無對應 Rust crate
+jsonref	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	無對應（純 Python JSON 參照解析）
+jsonschema-path	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	無對應（純 Python 路徑抽象，非 JSON Schema 驗證器本身）
+jsonschema-specifications	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	Python 端是 JSON Schema 規格資料包，無獨立 Rust 對應（未見）
+jupyter-client	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應（Jupyter 內核通訊 Python 套件）
+jupyter-core	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應（Jupyter 生態 Python 套件）
+jupyterlab-pygments	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應（Pygments lexer 套件）
+kiwisolver	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	docs.rs 查無此 crate（404），線性約束求解器在 Rust 無已確認對應。
+langchain-protocol	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	未找到可確認的 Rust 對應 crate
+langgraph-checkpoint	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應；社群 langgraph crate 的 sqlite／postgres feature 是否等同 checkpoint 介面未確認，暫不對應
+langgraph-sdk	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應（LangGraph 平台 Python SDK）；社群 langgraph crate 不是此 SDK
+langsmith	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應（LLM 追蹤 SaaS 的 Python 客戶端）
+librt	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 查無此 crate（404），Python 底層執行期工具在 Rust 無已確認對應。
+litellm	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	Python 多模型 LLM 代理封裝，無對應 Rust crate
+matplotlib-inline	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	IPython 與 matplotlib 的 Jupyter 整合模組，無對應 Rust crate
+mccabe	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	McCabe 複雜度計算工具，未找到對應 crate
+mdit-py-plugins	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	markdown-it 外掛集，無可確認的 Rust 對應 crate
+modal	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	Python 雲端執行平台 SDK，無對應 Rust crate
+moto	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	Python 的 AWS 服務模擬庫，未找到同用途 Rust crate
+msal-extensions	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	Microsoft MSAL 的 Python token 快取擴充，未找到對應 crate
+multiprocess	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	無對應（Python multiprocessing 的 dill 分支）
+mypy	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 靜態型別檢查器，Rust 無對應 crate。
+mypy-extensions	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	mypy 的型別擴充定義，Python 專用，無對應 crate
+narwhals	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	Python 專用 dataframe 相容層，未找到對應 crate
+nbclient	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應；未找到執行 Jupyter notebook 的 Rust client crate
+nbconvert	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應；未找到 notebook 轉換的 Rust crate
+nbformat	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	無對應（Jupyter 筆記本格式 Python 實作）
+nest-asyncio	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	無對應（Python 事件迴圈巢狀執行補丁）
+nodeenv	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 工具套件，Rust 無對應。
+numba	K	serialises or inspects live Python objects (pickle family, JIT, object diffing): only meaningful inside a Python interpreter	JIT 編譯器，Rust 無對應 crate
+opentelemetry-instrumentation-asgi	N	OpenTelemetry auto-instrumentation for Python web frameworks: Rust code instruments through the tracing / opentelemetry crates directly	無對應（Python ASGI 自動插樁，Rust 無對應）
+opentelemetry-instrumentation-fastapi	N	OpenTelemetry auto-instrumentation for Python web frameworks: Rust code instruments through the tracing / opentelemetry crates directly	無對應（Python FastAPI 自動插樁，Rust 無對應）
+orderly-set	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 有序集合套件，未找到同用途 Rust crate，未另查證
+pandocfilters	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	無對應；未找到 pandoc filter 輔助用的 Rust crate
+parso	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 解析與錯誤容錯工具，無對應 Rust crate
+pathable	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	無對應（純 Python 路徑工具）
+pip	N	Python packaging, build, install or environment tool: Rust uses cargo	pip 為 Python 套件安裝器，無 Rust 對應
+pkginfo	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 套件 metadata（PKG-INFO）讀取，無對應 Rust crate
+poetry-core	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應（Poetry 的 Python 核心套件）
+propcache	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+psycopg-binary	N	release or wheel artefact of another package, no behaviour of its own	為 psycopg 的預編譯發行套件，屬打包產物，沒有獨立的 Rust 對應。
+pure-eval	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	純 Python AST 求值輔助工具，無對應 Rust crate
+py-key-value-aio	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	無對應（純 Python 非同步 key-value 介面）
+py4j	K	vendor or service SDK / client with real runtime behaviour and no Rust SDK: call the Python package through PyO3, or call the service's REST API from Rust	無對應；未找到 Python 與 JVM 橋接的同類 Rust crate
+pycodestyle	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	無對應；未找到 PEP 8 檢查的 Rust crate
+pycparser	N	Python packaging, build, install or environment tool: Rust uses cargo	純 Python 的 C 解析器，無對應
+pydantic-core	K	already implemented in Rust and shipped as a Python extension (not on crates.io): use the upstream Rust source or keep the Python binding	僅 GitHub（pydantic/pydantic-core）、不在 crates.io；以 Rust 寫成但以 PyO3 擴充形式發行，不當 Rust 函式庫用；crates.io API 回 404；未查 pydantic 主 repo 內副本（證據薄）
+pydantic-extra-types	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	無對應（pydantic 的額外型別集合）
+pyee	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 事件發射器，無對應 Rust crate
+pyflakes	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 靜態檢查器，未找到同用途 Rust crate，未另查證
+pymupdf-layout	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	未找到對應的 Rust crate
+pyproject-hooks	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應（純 Python 建置工具）
+pyright	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	無對應；Node 實作的 Python 型別檢查器，未找到 Rust crate
+pytest-asyncio	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	pytest 測試外掛，無對應 crate
+pytest-cov	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	pytest 覆蓋率外掛，依附 coverage.py，無 Rust 對應 crate
+pytest-json-ctrf	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	pytest 外掛，輸出 CTRF 報告格式，無對應 Rust crate
+pytest-mock	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	無對應（pytest 外掛，Python 專屬）
+pytest-timeout	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	純 Python 測試外掛，無對應 Rust crate
+pytest-xdist	N	pytest plugin or Python test helper: the ported crate is tested with cargo test	pytest 的 Python 測試外掛，Rust 無對應。
+python-discovery	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 工具套件，Rust 無對應。
+python-pptx	K	document or data-format library whose behaviour is large and has no Rust crate: keep it behind PyO3 until a crate exists	未查到已確認的 pptx 讀寫 crate，本次未逐一核對 crates.io 搜尋結果
+pytokens	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	未找到對應的 Rust crate
+requests-file	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	requests 的本地檔案 transport adapter，Rust 無對應
+rich-rst	N	plugin or add-on for a Python-only CLI or web framework (click, fastapi, mdit)	無對應（純 Python reStructuredText 渲染工具）
+ruamel-yaml-clib	N	release or wheel artefact of another package, no behaviour of its own	ruamel 的 C 加速模組，Rust 的 serde_yaml 已標示棄用，不列對應
+ruff	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	ruff 本體以 Rust 撰寫，但其 crate 未發佈於 crates.io；crates.io 上的 ruff_python_parser 為 0.0.23 早期版，非對應，不採用
+setuptools	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 建置工具，無對應（Rust 用 cargo）
+setuptools-scm	N	Python packaging, build, install or environment tool: Rust uses cargo	無對應（Python 版本號由 git 推導工具）
+shellingham	N	Python packaging, build, install or environment tool: Rust uses cargo	偵測當前 shell 的 Python 工具，無對應 crate
+six	N	Python version-compatibility backport or py2/py3 shim: nothing to port to a language without that gap	py2／py3 相容層，Rust 無對應
+smmap	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 的 git 子模組記憶體映射工具，Rust 無對應 crate
+sniffio	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+sortedcontainers	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	純 Python 排序容器；Rust 只有 std 的 BTreeMap／BTreeSet，不是 crate
+stack-data	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 堆疊框架資料解析工具，無對應 Rust crate
+threadpoolctl	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	docs.rs 查無此 crate（404），crates.io 是否有同名未確認；Python 工具無對應。
+toolz	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 函式式工具庫，Rust 無直接對應 crate
+traitlets	N	Jupyter / IPython tooling: tied to the Python kernel and notebook ecosystem	Python 設定與 trait 系統（ipython 生態），Rust 無對應套件
+ty	N	Python linter, formatter, type checker, analyser or debugger: used on Python source, not part of a ported program (ruff and ty are already Rust programs)	Python 型別檢查器（Astral）；未找到同用途 Rust crate，未另查證
+typedload	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	未找到對應的 Rust crate，serde 為反序列化框架但用途不同未列為對應
+typeguard	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 執行期型別檢查，Rust 無對應
+types-certifi	N	type-stub package: describes another Python package, contains no runtime behaviour	certifi 的 CA 型別 stub，無 Rust 對應
+types-protobuf	N	type-stub package: describes another Python package, contains no runtime behaviour	型別 stub 套件，Rust 無對應
+types-pyyaml	N	type-stub package: describes another Python package, contains no runtime behaviour	無對應（PyYAML 型別存根，非執行程式）
+types-requests	N	type-stub package: describes another Python package, contains no runtime behaviour	型別 stub 套件，Rust 無對應（型別檢查由編譯器處理）
+types-s3transfer	N	type-stub package: describes another Python package, contains no runtime behaviour	無對應（Python 型別 stub）
+types-toml	N	type-stub package: describes another Python package, contains no runtime behaviour	typeshed 型別 stub 套件，無 Rust 對應
+typing-extensions	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 型別系統 backport，Rust 無對應概念
+typing-inspect	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 型別內省工具，Rust 無對應
+typing-inspection	N	Python type-annotation / typing-runtime helper: Rust's compiler and type system do this job	Python 型別內省工具，無對應
+uncalled-for	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	無對應（純 Python 工具）
+vcs-versioning	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 版本號推導工具，Rust 無對應 crate
+vine	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python promise 函式庫（celery 相依），無對應 crate
+virtualenv	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 虛擬環境工具，無對應 crate
+wheel	N	Python packaging, build, install or environment tool: Rust uses cargo	Python 打包格式工具，無對應 crate
+wrapt	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 與 docs.rs 無對應 crate（docs.rs 404）
+wsproto	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	未查到可確認的 Rust 對應 crate，未確認
+zipp	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	crates.io 上的 zipp 為 libzip 綁定，與 zipfile.Path 無關，不採用
+zope-interface	W	small pure-Python utility (a few dozen to a few hundred lines): re-implement the needed part in the port, with golden tests	Python 介面（interface）機制，Rust 以 trait 表達，無同用途 crate

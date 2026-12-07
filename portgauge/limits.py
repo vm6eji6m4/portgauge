@@ -1,0 +1,176 @@
+"""Run someone else's code with resource limits: a time limit, a memory limit, and the whole process tree dies together.
+
+    r = run_limited(cmd, cwd=.., env=.., timeout_s=120, mem_mb=2048)
+    r.status    "ok" | "timeout" | "memory"        (a limit hit is neither a pass nor a fail: the caller records "input not compared" and counts it)
+    r.returncode, r.stdout, r.stderr, r.seconds, r.peak_mb, r.alive_after (processes of the tree still alive after cleanup; must be 0)
+
+Windows: one Job Object per run (ctypes, standard library). Its job-wide memory limit makes allocations beyond the limit fail, a polling loop
+(50 ms) reads the job's peak memory and ends the run as soon as it reaches the limit, TerminateJobObject ends the whole tree (children and
+grandchildren included), KILL_ON_JOB_CLOSE makes sure nothing outlives this process. Other systems: a new session + killpg and RLIMIT_AS
+(written to the same contract, not exercised in the Windows test run).
+Used for every run of foreign code (the Python source) AND of generated code (the converted functions): the same default limits on both sides.
+Building is separate (BUILD_MEM_MB): a compiler needs more than the code it builds.
+This is a resource guard, not a security boundary: see python_src/runner.py for what the isolation does and does not do.
+"""
+import os
+import subprocess
+import sys
+import time
+
+DEFAULT_TIMEOUT_S = 120
+DEFAULT_MEM_MB = 2048
+BUILD_TIMEOUT_S = 1800
+BUILD_MEM_MB = 8192
+POLL_S = 0.05
+_FULL = 0.98          # peak memory at or above this share of the limit counts as "limit reached" (the allocation that would pass it fails)
+
+
+class Limited:
+    def __init__(self):
+        self.returncode, self.stdout, self.stderr = None, "", ""
+        self.status, self.seconds, self.peak_mb, self.alive_after = "ok", 0.0, 0.0, 0
+
+    def reason(self, timeout_s, mem_mb):
+        if self.status == "timeout":
+            return f"resource limit exceeded: no result within {timeout_s} s"
+        if self.status == "memory":
+            return f"resource limit exceeded: memory reached {mem_mb} MB"
+        return ""
+
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    _k = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class _IO(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+    class _EXT(ctypes.Structure):
+        _fields_ = [("Basic", _BASIC), ("Io", _IO), ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    class _ACCT(ctypes.Structure):
+        _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64), ("ThisPeriodTotalUserTime", ctypes.c_int64),
+                    ("ThisPeriodTotalKernelTime", ctypes.c_int64), ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                    ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+    _k.CreateJobObjectW.restype = wintypes.HANDLE
+    _k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    _k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    _k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+    _k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _k.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    def _make_job(mem_bytes):
+        job = _k.CreateJobObjectW(None, None)
+        if not job:
+            raise OSError("CreateJobObject failed: %d" % ctypes.get_last_error())
+        e = _EXT()
+        e.Basic.LimitFlags = 0x100 | 0x200 | 0x2000        # process memory, job memory, kill all when the job handle closes
+        e.ProcessMemoryLimit = e.JobMemoryLimit = mem_bytes
+        if not _k.SetInformationJobObject(job, 9, ctypes.byref(e), ctypes.sizeof(e)):
+            raise OSError("SetInformationJobObject failed: %d" % ctypes.get_last_error())
+        return job
+
+    def _peak(job):
+        e = _EXT()
+        _k.QueryInformationJobObject(job, 9, ctypes.byref(e), ctypes.sizeof(e), None)
+        return e.PeakJobMemoryUsed
+
+    def _active(job):
+        a = _ACCT()
+        _k.QueryInformationJobObject(job, 1, ctypes.byref(a), ctypes.sizeof(a), None)
+        return a.ActiveProcesses
+
+
+def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
+    limit = mem_mb * 1024 * 1024
+    job = _make_job(limit)
+    t0 = time.time()
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    try:
+        if not _k.AssignProcessToJobObject(job, int(p._handle)):
+            raise OSError("AssignProcessToJobObject failed: %d" % ctypes.get_last_error())
+        out = err = None
+        while True:
+            try:
+                out, err = p.communicate(timeout=POLL_S)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if _peak(job) >= limit * _FULL:
+                res.status = "memory"
+                break
+            if time.time() - t0 > timeout_s:
+                res.status = "timeout"
+                break
+        res.peak_mb = round(max(_peak(job), 0) / 1048576, 1)
+        if res.status == "ok" and res.peak_mb >= mem_mb * _FULL:
+            res.status = "memory"
+    finally:
+        _k.TerminateJobObject(job, 1)                  # children and grandchildren too, also when this call is interrupted
+        for _ in range(100):                           # ends within a few ms; wait to be able to say "nothing is left"
+            if _active(job) == 0:
+                break
+            time.sleep(0.02)
+        res.alive_after = _active(job)
+        _k.CloseHandle(job)
+    if out is None:
+        try:
+            out, err = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out, err = b"", b""
+    res.returncode = p.returncode
+    return out, err
+
+
+def _run_posix(cmd, cwd, env, timeout_s, mem_mb, res):                      # pragma: no cover  (contract only; the Windows run is the tested one)
+    import resource
+    import signal
+
+    def pre():
+        os.setsid()
+        resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 1048576, mem_mb * 1048576))
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, preexec_fn=pre)
+    try:
+        out, err = p.communicate(timeout=timeout_s)
+        if b"MemoryError" in err:
+            res.status = "memory"
+    except subprocess.TimeoutExpired:
+        res.status = "timeout"
+        out = err = None
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    if out is None:
+        out, err = p.communicate()
+    res.returncode = p.returncode
+    return out, err
+
+
+def run_limited(cmd, cwd=None, env=None, timeout_s=DEFAULT_TIMEOUT_S, mem_mb=DEFAULT_MEM_MB):
+    res = Limited()
+    t0 = time.time()
+    out, err = (_run_windows if os.name == "nt" else _run_posix)(cmd, cwd, env, timeout_s, mem_mb, res)
+    res.seconds = round(time.time() - t0, 2)
+    res.stdout = (out or b"").decode("utf-8", errors="replace")
+    res.stderr = (err or b"").decode("utf-8", errors="replace")
+    if res.status == "ok" and "MemoryError" in res.stderr and res.returncode not in (0, None):
+        res.status = "memory"                           # the child reported the failed allocation itself
+    return res
+
+
+if __name__ == "__main__":                              # tiny manual check: python limits.py <timeout_s> <mem_mb> -- cmd ...
+    t, m = float(sys.argv[1]), int(sys.argv[2])
+    r = run_limited(sys.argv[4:], timeout_s=t, mem_mb=m)
+    print(r.status, r.returncode, r.seconds, r.peak_mb, r.alive_after)

@@ -1,0 +1,1 @@
+{"target_lang": "rust", "target_fn": "clamp", "params": [{"name": "x", "type": "i64"}, {"name": "lo", "type": "i64"}, {"name": "hi", "type": "i64"}], "returns": "i64"}
