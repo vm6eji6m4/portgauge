@@ -242,6 +242,11 @@ def clean(workspace, limit_bytes=None, dry_run=False):
         if limit_bytes is not None and total <= limit_bytes:
             break
         if not dry_run:
+            # newer cargo refuses to clean a directory without this standard tag, and only writes it into directories it created itself
+            tag = os.path.join(t["path"], "CACHEDIR.TAG")
+            if not os.path.isfile(tag):
+                with open(tag, "w", encoding="utf-8", newline="\n") as f:
+                    f.write("Signature: 8a477f597d28d172789f06886806bc55\n# created by portgauge; build output, safe to delete\n")
             r = subprocess.run([cargo, "clean", "--manifest-path", os.path.join(workspace, "Cargo.toml"), "--target-dir", t["path"]],
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode != 0:
