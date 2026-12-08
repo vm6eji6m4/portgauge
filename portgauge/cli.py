@@ -3,6 +3,10 @@
 Exit codes: 0 ok, 1 data problem, 2 usage/environment, 3 scanned/input empty.
 """
 import argparse
+import importlib
+import shutil
+import subprocess
+from pathlib import Path
 import json
 import os
 import sys
@@ -424,7 +428,139 @@ def cmd_skeleton(args):
     return 1 if bad else 0
 
 
+def _part(name):
+    """A module of the source adapter, loaded by name: this file stays language-neutral."""
+    return importlib.import_module(source_adapter("python").__name__ + "." + name)
+
+
+def _whole_settings(args):
+    """Source folder and interpreter: from portgauge.toml when there is one, otherwise the current folder and this interpreter. No file has to be written."""
+    cfg = None
+    try:
+        cfg = config.load(args.config)
+    except D.PortGaugeError:
+        if args.config:
+            raise
+    root = cfg["source_root"] if cfg else os.getcwd()
+    python = args.python or (cfg or {}).get("source_python") or sys.executable
+    return cfg, root, python
+
+
+def _module_target(root):
+    A = _part("autoprep")
+    found = []
+    base = A._package_base(Path(root)) or Path(root)
+    for p in A._py_files(base):
+        try:
+            m = A.Mod(base, p)
+        except SyntaxError:
+            continue
+        public = [d for n, d in m.defs.items() if not n.startswith("_") and type(d).__name__ in ("ClassDef", "FunctionDef")]
+        if public and all(type(d).__name__ == "FunctionDef" for d in public) and m.name not in ("setup", "conftest"):
+            found.append(m.name)
+    if len(found) != 1:
+        raise D.PortGaugeError(f"say what to convert: `run <module>` (all its public functions) or `run <module>:<Name>`; modules of plain functions here: {found or 'none'}", 2)
+    return found[0]
+
+
+def _unit_dir(root, target):
+    return os.path.join(root, ".portgauge", "whole", target.replace(":", "__"))
+
+
+def _run_whole(args):
+    W = _part("whole")
+    cfg, root, python = _whole_settings(args)
+    adapter = args.adapter or (cfg or {}).get("convert", {}).get("cheap")
+    if not adapter:
+        raise D.PortGaugeError("--adapter is required: the source code is sent to that model, so it is never chosen for you", 2)
+    maturin = args.maturin or shutil.which("maturin")
+    if not maturin:
+        raise D.PortGaugeError("maturin not found: put it on PATH or give --maturin <path>", 2)
+    if subprocess.run([python, "-c", "import pytest"], capture_output=True).returncode != 0:
+        raise D.PortGaugeError(f"{python} has no pytest (it runs your tests): give --python <the project's interpreter>", 2)
+    target = args.target or _module_target(root)
+    work = args.work or _unit_dir(root, target)
+    res = W.convert(root, target, work, W.model_ask(adapter, cfg, args.model), python, maturin, args.max_rounds or 4, not args.no_attack,
+                    args.force, args.tests, say=lambda s: print(s, file=sys.stderr, flush=True))
+    if res["state"] != "converted":
+        _emit(args, res, f"{res['state']}: {res.get('why') or 'no round produced a build'}")
+        return 1
+    s, rec, att = res["score"], res["recommendation"], res.get("attack", {})
+    lines = [f"{target}: {', '.join(res['unit'])}",
+             f"correct: {'yes' if s['correct'] else 'NO'}  (tests {s['tests']}, recorded inputs {s['questions']}, planted errors missed: {s['planted']['missed']})"]
+    if att.get("state") == "ran":
+        lines.append(f"differences on new inputs, visible/held-out half: {att['before']} before repair, {att['after']} after")
+        for w in att.get("error_wording_differs", []):
+            lines.append(f"error wording differs (not counted): {w['expected'][:120]} | native: {w['got'][:120]}")
+    lines += [f"time ratio native/original: {s['speed_ratio']}", *_part("autoprep").speed_lines(s.get("speed_by_function")), f"recommendation: {rec['advice']} ({rec['why']})", f"files: {work}"]
+    _emit(args, res, "\n".join(lines))
+    return 0 if s["correct"] else 1
+
+
+def cmd_live(args):
+    """record / shadow: the user's own command runs with the converted functions wrapped."""
+    _cfg, root, _python = _whole_settings(args)
+    command = args.command
+    if not command:
+        raise D.PortGaugeError(f"give your command after --, for example: portgauge {args.cmd_name} -- python app.py", 2)
+    target = args.target or _module_target(root)
+    work = args.work or _unit_dir(root, target)
+    if not os.path.isfile(os.path.join(work, "unit.json")):
+        raise D.PortGaugeError(f"nothing prepared in {work}: run `portgauge run {target}` first", 2)
+    try:
+        res = _part("live").run(work, args.cmd_name, command)
+    except ValueError as e:
+        raise D.PortGaugeError(str(e), 2)
+    st = res["stats"]
+    if not st.get("calls"):
+        text = "no call of the converted functions was seen (the command must be a Python process that imports the module)"
+    elif args.cmd_name == "record":
+        text = (f"recorded {res['recorded']} real calls into {work}. They are your real data and stay in its real/ folder (ignored by git, never "
+                f"sent to a model); delete that folder to remove them. Time them with: portgauge speed {target} --real")
+    else:
+        text = (f"compared {st['compared']} real calls: {st['different']} differ, {st['error_wording']} differ only in error wording, "
+                f"{st['not_copyable']} not compared. Your program got the original answers.")
+    _emit(args, res, text)
+    return 0 if st.get("calls") and not st.get("different") and res["returncode"] == 0 else 1
+
+
+def _advice(A, work, speed, usable):
+    """The switch recommendation from real inputs replaces the one `run` made from the small inputs of the tests."""
+    saved = work / "result.json"
+    if not usable or speed["ratio"] is None or not saved.is_file():
+        return ""
+    score = dict(json.loads(saved.read_text(encoding="utf-8"))["score"], speed_ratio=speed["ratio"])
+    rec = A.recommend(score)
+    speed["recommendation"] = rec
+    return f"\nrecommendation on your real inputs: {rec['advice']} ({rec['why']})"
+
+
+def cmd_speed(args):
+    A = _part("autoprep")
+    _cfg, root, python = _whole_settings(args)
+    target = args.target or _module_target(root)
+    work = Path(args.work or _unit_dir(root, target))
+    if not (work / "native_final").is_dir():
+        raise D.PortGaugeError(f"no converted build in {work}: run `portgauge run {target}` first", 2)
+    record = "real/record.json" if args.real else "record.json"
+    if not (work / record).is_file():
+        raise D.PortGaugeError(f"no real calls recorded in {work}: run `portgauge record {target} -- <your command>` first", 2)
+    own = A.measure_speed(python, work, None, record)
+    res = A.measure_speed(python, work, work / "native_final", record)
+    res["control_ratio"] = own["ratio"]
+    res["by_function"] = A.speed_by_function(python, work, work / "native_final", record)
+    quiet = own["ratio"] is not None and 0.9 <= own["ratio"] <= 1.1
+    busy = "" if quiet else ": the machine is busy, do not trust these numbers"
+    _emit(args, res, f"time ratio native/original {res['ratio']}  (original against itself {own['ratio']}{busy})\n"
+          f"workload: the calls recorded from {'your own command' if args.real else 'the tests'} ({res.get('calls')} calls). "
+          "Other input sizes can give a very different ratio." + "".join("\n" + x for x in A.speed_lines(res["by_function"]))
+          + _advice(A, work, res, quiet and args.real))
+    return 0 if quiet and res["ratio"] is not None else 1
+
+
 def cmd_run(args):
+    if not args.per_function:
+        return _run_whole(args)
     from .core import run as R
     cfg = config.load(args.config)
     adapter = args.adapter or cfg["convert"]["cheap"]
@@ -583,7 +719,16 @@ def build_parser():
     a = sp.add_parser("skeleton", help="write signature-only target files from graph/<slug>.json (never over a filled-in body)")
     a.add_argument("--key")
     a.set_defaults(fn=cmd_skeleton)
-    a = sp.add_parser("run", help="inventory -> prepare -> convert -> short report in one command; kill it and --resume")
+    a = sp.add_parser("run", help="convert a unit as a whole: a module's functions, a class or a function; compare, repair, measure, recommend")
+    a.add_argument("target", nargs="?", help="module, or module:Name (default: the only module of plain functions)")
+    a.add_argument("--model", help="model name passed to the adapter's program")
+    a.add_argument("--python", help="the project's interpreter (needs pytest)")
+    a.add_argument("--maturin", help="path to the builder (default: maturin on PATH)")
+    a.add_argument("--tests", help="where the tests are, when they are not found")
+    a.add_argument("--work", help="working folder (default: .portgauge/whole/<target>)")
+    a.add_argument("--no-attack", action="store_true", help="skip the search for differing inputs")
+    a.add_argument("--force", action="store_true", help="recommend switching even when it is not faster")
+    a.add_argument("--per-function", action="store_true", help="the function-by-function flow: inventory -> prepare -> convert; kill it and --resume")
     a.add_argument("--adapter", help="model adapter (claude | agy | cmd:<name> | fake); required")
     a.add_argument("--decision-adapter")
     a.add_argument("--budget-cheap", type=int, help="most uncached model calls in this run (then end BUDGET)")
@@ -594,6 +739,19 @@ def build_parser():
     a.add_argument("--state-mode", choices=("param", "lock"), default="param")
     a.add_argument("--retry-stuck", action="store_true")
     a.set_defaults(fn=cmd_run)
+    a = sp.add_parser("speed", help="time the converted unit against the original on the recorded calls (run nothing else meanwhile)")
+    a.add_argument("target", nargs="?")
+    a.add_argument("--python")
+    a.add_argument("--work")
+    a.add_argument("--real", action="store_true", help="use the calls kept by `record` instead of the calls of the tests")
+    a.set_defaults(fn=cmd_speed)
+    for name, helptext in (("record", "run your command and keep the real arguments of the converted functions (local, delete any time)"),
+                           ("shadow", "run your command; the original answers, the native build is compared alongside, no contents kept")):
+        a = sp.add_parser(name, help=helptext)
+        a.add_argument("target", nargs="?")
+        a.add_argument("--work")
+        a.add_argument("--python")
+        a.set_defaults(fn=cmd_live, cmd_name=name)
     a = sp.add_parser("hybrid", help="build|switch|check: put the converted functions back into the original project (per-function switch)")
     a.add_argument("sub", choices=["build", "switch", "check"])
     a.add_argument("rest", nargs=argparse.REMAINDER, help="switch: <key|default> native|python ; check: the test runner's own arguments")
@@ -626,7 +784,11 @@ def build_parser():
 
 
 def main(argv=None):
+    argv, command = list(sys.argv[1:] if argv is None else argv), []
+    if "--" in argv and {"record", "shadow"} & set(argv[:argv.index("--")]):      # everything after -- is the user's own command
+        argv, command = argv[:argv.index("--")], argv[argv.index("--") + 1:]
     args = build_parser().parse_args(argv)
+    args.command = command if command or not hasattr(args, "command") else args.command
     try:
         rc = args.fn(args)
         return rc or 0

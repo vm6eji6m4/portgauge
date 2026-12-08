@@ -54,7 +54,7 @@ class Project:
                               capture_output=True, text=True, encoding="utf-8", timeout=280)
 
     def run(self, *a, env=None):
-        return self.pg("run", "--adapter", "fake", *a, env=env)
+        return self.pg("run", "--per-function", "--adapter", "fake", *a, env=env)
 
     def state(self):
         return json.load(open(os.path.join(self.d, ".portgauge", "run_state.json"), encoding="utf-8"))

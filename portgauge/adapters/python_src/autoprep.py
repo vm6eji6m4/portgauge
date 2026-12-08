@@ -136,9 +136,7 @@ class Mod:
 
 def discover(root, target, tests=None):
     root = Path(root)
-    base = _package_base(root)
-    if base is None:
-        raise PortGaugeError(f"no package found under {root}")
+    base = _package_base(root) or root      # a project of plain .py files has no package folder
     mods = {}
     for p in _py_files(base):
         try:
@@ -148,18 +146,29 @@ def discover(root, target, tests=None):
             continue
     want_mod, _, name = target.rpartition(":")
     defs = [m for m in mods.values() if name in m.defs and isinstance(m.defs[name], (ast.ClassDef, ast.FunctionDef)) and (not want_mod or m.name == want_mod)]
-    if len(defs) != 1:
-        raise PortGaugeError(f"target {target}: {len(defs)} definitions found ({[m.name for m in defs]}); give module:Name")
-    dm = defs[0]
-    node = dm.defs[name]
-    kind = "class" if isinstance(node, ast.ClassDef) else "function"
-    points = [{"module": dm.name, "attr": name}]
-    for m in mods.values():       # re-exports: `from <defining module> import Name [as X]` anywhere in the package
-        for local, (mod, orig) in m.imports.items():
-            if orig == name and mod == dm.name and m is not dm:
-                points.append({"module": m.name, "attr": local})
+    if not defs and not want_mod and name in mods:      # a whole module: all its public functions together
+        dm, kind = mods[name], "module"
+        public = {n: d for n, d in dm.defs.items() if not n.startswith("_") and isinstance(d, (ast.ClassDef, ast.FunctionDef))}
+        classes = [n for n, d in public.items() if isinstance(d, ast.ClassDef)]
+        names = [n for n, d in public.items() if isinstance(d, ast.FunctionDef)]
+        if classes or not names:
+            raise PortGaugeError(f"module {name} has {'classes ' + str(classes) if classes else 'no public functions'}: give one unit as {name}:Name")
+        name = name.rpartition(".")[2]
+    else:
+        if len(defs) != 1:
+            raise PortGaugeError(f"target {target}: {len(defs)} definitions found ({[m.name for m in defs]}); give module:Name")
+        dm = defs[0]
+        kind = "class" if isinstance(dm.defs[name], ast.ClassDef) else "function"
+        names = [name]
+    points = []
+    for fn in names:
+        points.append({"module": dm.name, "attr": fn, "native": fn})
+        for m in mods.values():       # re-exports: `from <defining module> import Name [as X]` anywhere in the package
+            for local, (mod, orig) in m.imports.items():
+                if orig == fn and mod == dm.name and m is not dm:
+                    points.append({"module": m.name, "attr": local, "native": fn})
     # dependencies: names used by the unit that are top-level in the same module, or imported from a package module (transitive)
-    parts, seen, queue = [], set(), [(dm, name)]
+    parts, seen, queue = [], set(), [(dm, fn) for fn in names]
     used_imports = set()
     while queue:
         m, n = queue.pop()
@@ -206,9 +215,9 @@ def discover(root, target, tests=None):
             tests_args = tests_args or [str(tests_dir.relative_to(root))]
         else:
             tests_args = [str(tests_dir.relative_to(root))]
-    return {"dependents": dependents, "tests_args": tests_args, "test_files_excluded_for_dependents": excluded, "name": name, "kind": kind, "defining_module": dm.name, "points": points, "paths": [str(base.relative_to(root)) if base != root else "."],
+    return {"dependents": dependents, "tests_args": tests_args, "test_files_excluded_for_dependents": excluded, "name": name, "names": names, "kind": kind, "defining_module": dm.name, "points": points, "paths": [str(base.relative_to(root)) if base != root else "."],
             "tests_dir": str(tests_dir.relative_to(root)).replace(chr(92), "/") if tests_dir else None, "tests_how": tests_how, "source": src, "source_chars": total,
-            "dependencies": sorted({f"{p[0].name}::{p[1]}" for p in parts if (p[0].name, p[1]) != (dm.name, name)})}
+            "dependencies": sorted({f"{p[0].name}::{p[1]}" for p in parts if p[0].name != dm.name or p[1] not in names})}
 
 
 UNIT_MIN_CHARS, UNIT_MAX_CHARS = 600, 24000
@@ -267,7 +276,7 @@ def _run(python, args, cwd, timeout, mem=4096):
 
 def _spec(workdir, name, unit, native_dir=None, plant="", skip=False, plain=False, count_out=None):
     spec = {"paths": [str(Path(unit["root"]) / p) for p in unit["paths"]], "native_dir": str(native_dir) if native_dir else "",
-            "patches": [dict(pt, native=unit["name"]) for pt in unit["points"]] if native_dir else [], "points": unit["points"],
+            "patches": [dict(pt, native=pt.get("native", unit["name"])) for pt in unit["points"]] if native_dir else [], "points": unit["points"],
             "plant": plant, "skip": skip, "plain": plain, "count_out": str(count_out) if count_out else ""}
     p = Path(workdir) / f"spec_{name}.json"
     p.write_text(json.dumps(spec), encoding="utf-8")
@@ -476,7 +485,7 @@ def score(python, workdir, native_dir, plants=True):
 SPEED_SAMPLES = 7
 
 
-def measure_speed(python, workdir, native_dir):
+def measure_speed(python, workdir, native_dir, record="record.json"):
     """Original and native alternately, SPEED_SAMPLES times each; ratio of the medians of the time spent inside the unit's calls per pass.
     Run nothing else on the machine meanwhile. native_dir None measures the original against itself (the control: about 1.00)."""
     workdir = Path(workdir)
@@ -485,13 +494,48 @@ def measure_speed(python, workdir, native_dir):
     got = {"o": [], "n": []}
     for i in range(SPEED_SAMPLES):
         for side in ("on" if i % 2 == 0 else "no"):
-            r, _ = replay_outcomes(python, unit, specs[side], workdir, "p" + side, workdir / "record.json", timeout=300, perf=True)
+            r, _ = replay_outcomes(python, unit, specs[side], workdir, "p" + side, workdir / record, timeout=300, perf=True)
             if not r or not r["seconds"]:
                 return {"ratio": None, "why": f"the {'original' if side == 'o' else 'native'} timing run gave no time"}
             got[side].append(r["seconds"])
     mo, mn = (sorted(got[s])[SPEED_SAMPLES // 2] for s in "on")
     return {"ratio": mn / mo, "original_s": mo, "native_s": mn, "calls": r["calls"], "spread_original": [min(got["o"]), max(got["o"])],
             "spread_native": [min(got["n"]), max(got["n"])]}
+
+
+def speed_by_function(python, workdir, native_dir, record="record.json"):
+    """One ratio per converted function, from only its own calls: a good total can hide a function that got slower. {} for a class or a single function."""
+    workdir = Path(workdir)
+    unit = json.loads((workdir / "unit.json").read_text(encoding="utf-8"))
+    if unit["kind"] == "class" or len(unit["points"]) < 2:
+        return {}
+    full, out = json.loads((workdir / record).read_text(encoding="utf-8")), {}
+    for pt in unit["points"]:
+        name = pt.get("native", pt["attr"])
+        episodes = [dict(e, ops=[op for op in e["ops"] if op["n"] == name]) for e in full["episodes"]]
+        episodes = [e for e in episodes if e["ops"]]
+        if not episodes:
+            out[name] = {"ratio": None, "calls": 0}
+            continue
+        part = (workdir / record).with_name(f"record.only_{name}.json")      # beside its source: real calls stay in the folder that git ignores
+        part.write_text(json.dumps({"episodes": episodes, "variants": []}), encoding="utf-8")
+        try:
+            got = measure_speed(python, workdir, native_dir, part.relative_to(workdir))
+        finally:
+            part.unlink()
+        out[name] = {"ratio": got["ratio"], "calls": sum(len(e["ops"]) for e in episodes)}
+    return out
+
+
+def speed_lines(by_function):
+    """The per-function table and which ones are worth switching on."""
+    if not by_function:
+        return []
+    faster = [n for n, v in by_function.items() if v["ratio"] is not None and v["ratio"] <= SPEED_FLAG]
+    rest = [n for n in by_function if n not in faster]
+    lines = [f"  {n}: " + ("not measured" if v["ratio"] is None else f"{v['ratio']:.2f}") + f" ({v['calls']} calls)" for n, v in by_function.items()]
+    return ["per function (time ratio native/original):", *lines,
+            f"switch on only the faster ones: {', '.join(faster) or 'none'}" + (f"; keep the original: {', '.join(rest)}" if rest else "")]
 
 
 def profile(python, workdir):

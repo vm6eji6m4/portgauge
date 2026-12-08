@@ -144,7 +144,7 @@ def do_record(spec, rest):
                 R.instrument(rec, obj)
                 done[id(obj)] = obj
             else:
-                done[id(obj)] = R.wrap_function(rec, obj, pt["attr"])
+                done[id(obj)] = R.wrap_function(rec, obj, pt.get("native", pt["attr"]))
         setattr(mod, pt["attr"], done[id(obj)])
 
     class Plugin:
@@ -166,8 +166,9 @@ def do_replay(spec, rest):
     import recorder as R
     qf, out = rest[0], rest[1]
     data = json.load(open(qf, encoding="utf-8"))
-    pt = spec["points"][0]
-    resolve = lambda: getattr(importlib.import_module(pt["module"]), pt["attr"])
+    def resolve(name=None):      # a module unit has one point per function: a recorded call names its function
+        pt = next((p for p in spec["points"] if p.get("native") == name), spec["points"][0])
+        return getattr(importlib.import_module(pt["module"]), pt["attr"])
     eps = data["episodes"] + data["variants"]
     if len(rest) > 2 and rest[2] == "perf":
         # only the time inside the unit's calls counts (not loading arguments or describing answers); the workload is repeated until that is >= 1 s

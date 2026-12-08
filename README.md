@@ -51,17 +51,30 @@ PortGauge 的做法像考試：
 | 一個函式一個函式地轉 | ✅ 可以用 |
 | 把轉好的裝回原本的 Python 專案 | ✅ 可以用，目前只支援整數、小數、布林、文字和它們的清單 |
 | 跑專案原本的測試，比較換前換後 | ✅ 可以用 |
-| 整個類別或小模組一起轉 | 🧪 實驗中，指令還沒接好 |
-| 叫另一個 AI 專門出刁鑽的題目 | 🧪 實驗中，指令還沒接好 |
-| 用你平常真正在跑的資料來比對 | ⏳ 還沒做 |
+| 整個類別或小模組一起轉（`portgauge run`） | 🧪 新功能，專案要有測試 |
+| 叫 AI 再出一批刁鑽的題目，找出差異後修 | 🧪 新功能，包在 `portgauge run` 裡 |
+| 用你平常真正在跑的資料來比對、測速（`record`／`shadow`／`speed --real`） | 🧪 新功能，只支援沒有副作用的函式 |
+| 每個函式各自量快慢，建議哪幾個值得換 | 🧪 新功能 |
 
 ### 老實說：目前的成績
 
 - **轉一個公開的小套件**（[inflection](https://github.com/jpvanhal/inflection)，12 個函式）：第一輪全部通過自己出的題，再跑它原本的測試，517 題過 516 題。過程和失敗的那一題都寫在[案例](docs/case_study_inflection/CASE_STUDY.md)裡。
-- **整個類別或小模組一起轉的實驗**（5 個公開專案各挑一段）：過了 3 段，但後來換一批更刁鑽的題目，其中 2 段又找到小差異。這個實驗的程式還沒整理好，先沒放上來。
+- **整個類別或小模組一起轉的實驗**（5 個公開專案各挑一段）：過了 3 段，但後來換一批更刁鑽的題目，其中 2 段又找到小差異。當時的流程現在整理成 `portgauge run`。
 - **不一定會變快**：同一批 5 段裡，只有 1 段變快。有些反而變慢，因為 Python 和 Rust 之間一直來回，或 Python 底下本來就是很快的 C。
 
-所以現在的建議是：**先試，量過真的變快才換。**
+- **拿真實在跑的資料比**（一個小模組）：8,791 次呼叫，答案 0 次不同；但只有一個函式明顯變快（1.71 秒變 0.07 秒），有些反而更慢。
+
+所以現在的建議是：**先試，一個函式一個函式量，真的變快才換。**
+
+### 真的在用的案例
+
+一個語音轉文字工具裡的三個函式，轉好、考過後已經換上（Python 原版留著當後路）。每個資料夾裡有原版、Rust 版和一行重跑驗證的指令：
+
+| 函式 | 做什麼 | 20,000 題差異 | 變快多少 |
+|---|---|---|---|
+| [`compare`](examples/real/compare/) | 比對校對前後的文字 | 0 | 很明顯（長文 3.2 秒變 0.046 秒） |
+| [`covered_seconds`](examples/real/covered_seconds/) | 算時間軸蓋了幾秒 | 0 | 單看函式快約 3 倍，實際使用幾乎感覺不到 |
+| [`in_regions`](examples/real/in_regions/) | 判斷時間點在不在區段內 | 0 | 實際使用沒有變快（原本就只有一行） |
 
 ### 安裝
 
@@ -81,9 +94,22 @@ python -m pip install -e .
 
 在你的專案資料夾裡（建議先複製一份）：
 
+**整組轉**（一個模組、一個類別或一個函式一起轉；專案要有 pytest 測試，電腦要有 maturin）：
+
+```
+portgauge run 模組名 --adapter claude        # 用你的測試記下答案、改寫、考試、找碴、修、量速度、給建議
+portgauge record -- python app.py           # 選用：記下你平常真正傳進去的參數（只留在本機）
+portgauge speed 模組名 --real                # 用這些真實參數，每個函式各量快慢
+portgauge shadow -- python app.py           # 照常跑原本的 Python，旁邊同時比 Rust 版答案一不一樣
+```
+
+目標也可以寫成 `模組名:類別名`；專案用自己的虛擬環境時加 `--python <那個 python>`。`record` 和 `shadow` 只支援沒有副作用的函式，每個行程最多記前 20000 次呼叫。
+
+**一個函式一個函式轉**（可以裝回原專案，逐個開關）：
+
 ```
 portgauge init                              # 1. 產生設定檔 portgauge.toml，看一下要轉哪個資料夾
-portgauge run --adapter claude              # 2. 出題、改寫、考試，最後給一份報告
+portgauge run --per-function --adapter claude   # 2. 出題、改寫、考試，最後給一份報告
 portgauge hybrid build                      # 3. 把考過的做成可以裝回去的版本
 portgauge hybrid check tests                # 4. 跑原本的測試，比較換前換後
 ```
@@ -155,17 +181,30 @@ Your Python code
 | Converting function by function | ✅ Works |
 | Putting converted functions back into the Python project | ✅ Works; integers, floats, booleans, strings and lists of those only |
 | Running the project's own tests before and after | ✅ Works |
-| Converting a whole class or small module together | 🧪 Experimental, no command yet |
-| A second AI model that writes tricky test inputs | 🧪 Experimental, no command yet |
-| Comparing on the data you really run | ⏳ Not started |
+| Converting a whole class or small module together (`portgauge run`) | 🧪 New; the project needs tests |
+| A second round of tricky inputs written by the model, then repair | 🧪 New; part of `portgauge run` |
+| Comparing and timing on the data you really run (`record` / `shadow` / `speed --real`) | 🧪 New; functions without side effects only |
+| Timing each function and saying which are worth switching on | 🧪 New |
 
 ### Results so far, honestly
 
 - **A small public package** ([inflection](https://github.com/jpvanhal/inflection), 12 functions): all passed their golden cases in the first round, then 516 of 517 of the package's original test cases. The process, and the one failure, are in the [case study](docs/case_study_inflection/CASE_STUDY.md).
-- **Converting a whole class or small module** (one from each of 5 public projects): 3 passed, but tougher test inputs later found small differences in 2 of those 3. The code for this experiment is not tidy enough to publish yet.
+- **Converting a whole class or small module** (one from each of 5 public projects): 3 passed, but tougher test inputs later found small differences in 2 of those 3. That flow is now `portgauge run`.
 - **Faster is not guaranteed:** only 1 of those 5 got faster. Some got slower, because calls kept crossing between Python and Rust, or because the Python was already running fast C underneath.
 
-So for now: **try it, measure it, and switch only if it is really faster.**
+- **On real calls** (one small module): 8,791 calls, 0 different answers; but only one function got much faster (1.71 s to 0.07 s) and some got slower.
+
+So for now: **try it, measure function by function, and switch only what is really faster.**
+
+### Real cases in use
+
+Three functions of a speech-to-text tool, converted, tested and switched on (the Python originals stay as a fallback). Each folder has the original, the Rust version and a one-line command to re-check it:
+
+| Function | What it does | Differences in 20,000 inputs | Speed |
+|---|---|---|---|
+| [`compare`](examples/real/compare/) | compares text before and after proofreading | 0 | much faster (long text: 3.2 s to 0.046 s) |
+| [`covered_seconds`](examples/real/covered_seconds/) | seconds covered on a timeline | 0 | about 3x on the function alone, not noticeable in use |
+| [`in_regions`](examples/real/in_regions/) | is a time inside a region | 0 | no noticeable gain in use (it was one line already) |
 
 ### Install
 
@@ -185,9 +224,22 @@ To use a model you also need a command-line AI: `claude` (Claude Code), `agy` (A
 
 In your project folder (work on a copy first):
 
+**Whole unit** (a module, a class or a function converted together; the project needs pytest tests, and you need maturin):
+
+```
+portgauge run mymodule --adapter claude     # record from your tests, convert, test, search for differences, repair, time, advise
+portgauge record -- python app.py           # optional: keep the arguments you really pass (stays on your machine)
+portgauge speed mymodule --real             # time each function on those real calls
+portgauge shadow -- python app.py           # the original answers; the Rust build is compared alongside
+```
+
+The target can also be `module:ClassName`; add `--python <interpreter>` if the project has its own environment. `record` and `shadow` are for functions without side effects and keep at most the first 20000 calls of each process.
+
+**Function by function** (goes back into the project, with a switch per function):
+
 ```
 portgauge init                              # 1. write portgauge.toml; check which folder will be converted
-portgauge run --adapter claude              # 2. record cases, convert, test, report
+portgauge run --per-function --adapter claude   # 2. record cases, convert, test, report
 portgauge hybrid build                      # 3. build the functions that passed into a module
 portgauge hybrid check tests                # 4. run the original tests before and after
 ```

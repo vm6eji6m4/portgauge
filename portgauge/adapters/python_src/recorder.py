@@ -270,7 +270,7 @@ def replay(episodes, resolve, timing=None, answers=True):
     res = {}
     for ep in episodes:
         table, ids, keep = {}, {}, []
-        target = resolve()
+        target = resolve()      # (the first function of a module unit; "fn" calls look up their own)
         cls = target if isinstance(target, type) else None
         for i, op in enumerate(ep["ops"]):
             qid = f"{ep['id']}#{i}"
@@ -294,7 +294,7 @@ def replay(episodes, resolve, timing=None, answers=True):
                 if op["k"] == "init":
                     r = obj = target(*args, **kw)
                 elif op["k"] == "fn":
-                    r = target(*args, **kw)
+                    r = (resolve(op["n"]) if cls is None else target)(*args, **kw)
                 elif op["k"] == "scall":
                     r = getattr(target, op["n"])(*args, **kw)
                 else:

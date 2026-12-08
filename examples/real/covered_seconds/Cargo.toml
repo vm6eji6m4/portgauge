@@ -1,0 +1,15 @@
+[package]
+name = "covered_seconds_rs"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "covered_seconds_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }
+
+[profile.release]
+opt-level = 3
+overflow-checks = false

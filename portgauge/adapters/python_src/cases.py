@@ -61,7 +61,7 @@ def catalog_of(record):
     return out
 
 
-def build(cases, target, record):
+def build(cases, target, record, names=()):
     """-> ({"episodes", "variants": []}, rejected reasons)."""
     cat = catalog_of(record)
     episodes, rejected = [], []
@@ -72,10 +72,12 @@ def build(cases, target, record):
                 name = step["call"]
                 args = parse(step.get("args") or "()", cat)
                 kw = parse(step.get("kwargs") or "{}", cat)
-                if not isinstance(args, (tuple, list)) or not isinstance(kw, dict):
-                    raise ValueError("args must be a tuple, kwargs a dict")
+                if not isinstance(args, (tuple, list)) or not isinstance(kw, dict) or not all(isinstance(k, str) for k in kw):
+                    raise ValueError("args must be a tuple, kwargs a dict with text keys")
                 op = {"n": name, "a": R.dumps([list(args), kw], {}, None), "o": None}
                 if not isinstance(target, type):
+                    if names and name not in names:
+                        raise ValueError(f"no function {name!r}")
                     op["k"] = "fn"
                 elif name == "__init__":
                     op.update(k="init", o=1)
@@ -104,7 +106,7 @@ def main(spec, rest):
     pt = spec["points"][0]
     target = getattr(importlib.import_module(pt["module"]), pt["attr"])
     cases = json.load(open(rest[1], encoding="utf-8"))["cases"]
-    data, rejected = build(cases, target, json.load(open(rest[2], encoding="utf-8")))
+    data, rejected = build(cases, target, json.load(open(rest[2], encoding="utf-8")), [p.get("native", p["attr"]) for p in spec["points"]])
     data["rejected"] = rejected
     json.dump(data, open(rest[3], "w", encoding="utf-8"))
     return 0

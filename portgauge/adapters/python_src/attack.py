@@ -17,7 +17,7 @@ state of the object. Opinions and explanations are ignored.
 Answer with ONE ```json block and nothing else:
 {{"cases": [{{"steps": [{{"call": "__init__", "args": "('x',)", "kwargs": "{{}}"}}, {{"call": "some_method", "args": "()"}}]}}]}}
 Rules:
-- For a class, each case starts with an "__init__" step, then method or property names called on that object. For a function, each step's "call" is "{name}".
+- For a class, each case starts with an "__init__" step, then method or property names called on that object. For functions, each step's "call" is one of: {names}.
 - "args" is Python source of a tuple and "kwargs" of a dict, using only literals, StringIO(..), BytesIO(..), bytearray(..), set(..), frozenset(..), float(..),
   object(), and rec(i). Nothing else is evaluated. rec(i) is the i-th value recorded while the original tests ran (list below).
 - At most 120 cases, at most 12 steps each. Cover edge cases: empty, non-ASCII, huge numbers, negative, wrong types, repeated calls, error paths.
@@ -86,7 +86,7 @@ def attack(python, workdir, lib_rs, native_dir, outdir, ask, focus=()):
     catalog = "\n".join(f"rec({i}) = {s[:160]}" for i, s in enumerate(json.loads(catf.read_text(encoding="utf-8")))) or "(none)"
     focus_text = ("The questions used so far barely depend on these methods; include many inputs whose outcome depends on what they return or change: "
                   + ", ".join(focus) + "\n") if focus else ""
-    (outdir / "TASK.md").write_text(PROMPT.format(kind=unit["kind"], name=unit["name"], focus=focus_text, catalog=catalog, source=unit["source"], rust=rust), encoding="utf-8")
+    (outdir / "TASK.md").write_text(PROMPT.format(kind=unit["kind"], name=unit["name"], names=", ".join(unit.get("names") or [unit["name"]]), focus=focus_text, catalog=catalog, source=unit["source"], rust=rust), encoding="utf-8")
     text = ask(outdir)
     (outdir / "model_out.txt").write_text(text, encoding="utf-8")
     res = {"stubs": len(STUBS.findall(rust))}
