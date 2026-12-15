@@ -142,7 +142,21 @@ portgauge hybrid check tests                # 4. 跑原本的測試，比較換�
 
 ### 授權
 
-MIT。對照表裡引用別人的資料，各自照原本的授權，列在 [THIRD_PARTY.md](THIRD_PARTY.md)。
+MIT，著作權屬 vm6eji6m4。對照表裡引用別人的資料，各自照原本的授權，列在 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+#### 用到別人的程式與資料
+
+PortGauge 本身沒有執行期相依套件。對照表裡有些短的對照條目取自下列公開來源（授權已對過各倉庫的授權檔）：
+
+| 專案 | 作者／擁有者 | 授權 | 連結 |
+|---|---|---|---|
+| PyO3 guide（型別轉換表） | PyO3 Project and Contributors | MIT OR Apache-2.0 | https://github.com/PyO3/pyo3 |
+| ndarray for NumPy users | ndarray developers | MIT OR Apache-2.0 | https://github.com/rust-ndarray/ndarray |
+| py2many | py2many contributors | MIT | https://github.com/py2many/py2many |
+| rust-to-python | John Hagen | MIT | https://github.com/johnthagen/rust-to-python |
+| RustTraining, python-book | Microsoft Corporation | CC-BY-4.0（文件文字；該倉庫為 MIT 與 CC-BY-4.0 雙授權） | https://github.com/microsoft/RustTraining |
+
+每一筆的來源網址、授權與筆數見 [THIRD_PARTY.md](THIRD_PARTY.md)。不代表這些專案認可本專案。
 
 ---
 
@@ -272,4 +286,18 @@ This lists the tools used; it does not imply that the companies behind them are 
 
 ### License
 
-MIT. Material from others in the knowledge tables keeps its own licence; see [THIRD_PARTY.md](THIRD_PARTY.md).
+MIT, copyright vm6eji6m4. Material from others in the knowledge tables keeps its own licence; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+#### Other people's work used here
+
+PortGauge has no runtime dependencies. Some rows in the knowledge tables are short mapping entries taken from these public sources (licences checked against each repository's licence files):
+
+| Project | Author / owner | Licence | Link |
+|---|---|---|---|
+| PyO3 guide (type conversion tables) | PyO3 Project and Contributors | MIT OR Apache-2.0 | https://github.com/PyO3/pyo3 |
+| ndarray for NumPy users | ndarray developers | MIT OR Apache-2.0 | https://github.com/rust-ndarray/ndarray |
+| py2many | py2many contributors | MIT | https://github.com/py2many/py2many |
+| rust-to-python | John Hagen | MIT | https://github.com/johnthagen/rust-to-python |
+| RustTraining, python-book | Microsoft Corporation | CC-BY-4.0 (documentation text; the repository is dual MIT and CC-BY-4.0) | https://github.com/microsoft/RustTraining |
+
+Per-row source URLs, licences and counts are in [THIRD_PARTY.md](THIRD_PARTY.md). No endorsement by these projects is implied.
