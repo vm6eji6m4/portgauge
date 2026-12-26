@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-25
+
+- New, experimental: `python -m portgauge.adapters.python_src.sentence <module.py>` rewrites a module statement by statement from a rule table
+  (`knowledge/py-rust/sentence_rules.tsv`, 86 rules) without calling a model, runs one `cargo check`, and can compare answers with the
+  original. Statements without a rule stay `todo!()` and are listed. On three unseen public modules it covered 0%, 2% and 12%.
+- New: `scripts/verify_sentence_rules.py` checks the rules on 45 examples to convert and 45 to refuse.
+- Fixed: the version probes of `scripts/verify_semantics_probes.py` read their output as UTF-8 on a non-English Windows.
+- README: what we learned from testing with real files.
+
 ## 2026-12-08
 
 - New: `portgauge run` converts a module, a class or a function as a whole (record from the project's tests, convert, compare, search for

@@ -23,3 +23,4 @@ original class, with nothing patched?" by walking the instance dictionary and th
 delivered) took the ratio from 3.6 to 1.40, so it is the largest cost. The remaining 1.40 is not explained (unconfirmed): state still lives in Python
 attributes and every access crosses the boundary. Reason to give when advising against converting: small methods that call each other many times on a
 Python object whose users may patch it.
+- Every subprocess the tools start with `text=True` must also say `encoding="utf-8", errors="replace"`: on a Chinese Windows the default is cp950 and the child output (or a path with non-ASCII text) is decoded wrongly. A missing `rustc` on PATH looks like a test failure, not like a missing tool.

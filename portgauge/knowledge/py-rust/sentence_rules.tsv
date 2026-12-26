@@ -1,0 +1,87 @@
+id	intent	node_key	arg_types	result_type	rust_template	crates	behaviour_diff	source	example_py	status
+s001	text of any value	Call:str	any	str	{0}.to_string()		Display vs str(): same for str/int/bool-as-text only after bool mapping; floats differ	own rule	str(x)	candidate
+s002	text of a text	Call:str	str	str	{0}.clone()			own rule	str(s)	candidate
+s003	text of an int	Call:str	int	str	{0}.to_string()			own rule	str(n)	candidate
+s010	number of items	Call:len	list	int	({0}.len() as i64)			own rule	len(xs)	candidate
+s011	number of characters	Call:len	str	int	({0}.chars().count() as i64)		.len() would count bytes, not characters	own rule	len(s)	candidate
+s020	list is empty	Not	list	bool	{0}.is_empty()		Python truthiness of a list	own rule	not xs	candidate
+s021	text is empty	Not	str	bool	{0}.is_empty()		Python truthiness of a str	own rule	not s	candidate
+s022	negate a bool	Not	bool	bool	!({0})			own rule	not b	candidate
+s023	int is zero	Not	int	bool	({0} == 0)			own rule	not n	candidate
+s030	equal numbers	Compare:Eq	int,int	bool	({0} == {1})			own rule	a == b	candidate
+s031	equal texts	Compare:Eq	str,str	bool	({0} == {1})			own rule	a == b	candidate
+s032	not equal numbers	Compare:NotEq	int,int	bool	({0} != {1})			own rule	a != b	candidate
+s033	less than numbers	Compare:Lt	int,int	bool	({0} < {1})			own rule	a < b	candidate
+s034	greater than numbers	Compare:Gt	int,int	bool	({0} > {1})			own rule	a > b	candidate
+s035	less or equal numbers	Compare:LtE	int,int	bool	({0} <= {1})			own rule	a <= b	candidate
+s036	greater or equal numbers	Compare:GtE	int,int	bool	({0} >= {1})			own rule	a >= b	candidate
+s040	add numbers	BinOp:Add	int,int	int	({0} + {1})		overflow panics in debug / wraps in release; Python ints are unbounded	own rule	a + b	candidate
+s041	subtract numbers	BinOp:Sub	int,int	int	({0} - {1})		same overflow note	own rule	a - b	candidate
+s042	multiply numbers	BinOp:Mult	int,int	int	({0} * {1})		same overflow note	own rule	a * b	candidate
+s043	join two texts	BinOp:Add	str,str	str	({0} + &{1})			own rule	a + b	candidate
+s050	item at position (not negative)	Subscript:index	list,int	elem	{0}[{1} as usize].clone()		out of range panics where Python raises IndexError	own rule	xs[i]	candidate
+s051	item counted from the end	Subscript:index_neg	list,int	elem	{0}[{0}.len() - ({1}) as usize].clone()		first operand must be a plain name (evaluated twice)	own rule	xs[-1]	candidate
+s052	all but the last k items	Subscript:slice_to_neg	list,int	list	{0}[..{0}.len() - ({1}) as usize].to_vec()		first operand must be a plain name	own rule	xs[:-1]	candidate
+s060	glue texts with a separator	CallM:join	str,list	str	{1}.join(&{0})			own rule	sep.join(xs)	candidate
+s070	fill a text template	JoinedStr	*	str	@format		only str and int parts are accepted; float/other parts are a hole (repr differs)	own rule	f"{a} x {b}"	candidate
+s080	build a list by mapping an iterable	ListComp:1	iter,*	list	@listcomp1			own rule	[f(x) for x in xs]	candidate
+s090	read own field (text)	Attr:OWN	str	str	{0}.{1}.clone()			own rule	self.name	candidate
+s091	read own field (optional text)	Attr:OWN	opt	opt	{0}.{1}.clone()			own rule	self.default	candidate
+s092	conditional value	IfExp	*	*	@ifexp		both branches must have the same type	own rule	a if c else b	candidate
+s093	optional is set	Compare:IsNotNone	opt	bool	{0}.is_some()			own rule	x is not None	candidate
+s094	optional is empty	Compare:IsNone	opt	bool	{0}.is_none()			own rule	x is None	candidate
+s095	look up a key with a default	CallM:get2	map,str,str	opt<str>	{0}.get(&{1}).cloned().unwrap_or(Some({2}))		only for a dict of Optional[str] with a str default	own rule	d.get(k, v)	candidate
+s096	text of an optional in an f-string	FormatPart	opt	str	{0}.clone().unwrap_or(String::from("None"))		Python prints None for a missing value	own rule	f"{x}"	candidate
+s100	iterate a list	For	list	elem	for {0} in {1}.iter().cloned()			own rule	for x in xs	candidate
+s101	iterate a counting range	For	range	int	for {0} in {1}			own rule	for i in range(n)	candidate
+s102	counting range up to n	Call:range	int	range	(0..{0})		negative n gives an empty range in both	own rule	range(n)	candidate
+s103	add to a number in place	AugAssign:Add	int,int	int	{0} += {1}		overflow note as s040	own rule	x += y	candidate
+s104	subtract from a number in place	AugAssign:Sub	int,int	int	{0} -= {1}		overflow note as s040	own rule	x -= y	candidate
+s105	append text in place	AugAssign:Add	str,str	str	{0}.push_str(&{1})			own rule	s += t	candidate
+s106	both true	BoolOp:And	bool,bool	bool	({0} && {1})		only for bool operands: Python and/or return an operand, not a bool	own rule	a and b	candidate
+s107	either true	BoolOp:Or	bool,bool	bool	({0} || {1})		same note as s106	own rule	a or b	candidate
+a001	item at position, negatives from the end	Subscript:index	list<str>,int	elem	{0}[(if {1} < 0 {{ {1} + {0}.len() as i64 }} else {{ {1} }}) as usize].clone()		negative index counted from the end like Python; out of range panics where Python raises IndexError	own rule	xs[i]	candidate
+a002	item at position, negatives from the end	Subscript:index	list<int>,int	elem	{0}[(if {1} < 0 {{ {1} + {0}.len() as i64 }} else {{ {1} }}) as usize].clone()		negative index counted from the end like Python; out of range panics where Python raises IndexError	own rule	ns[i]	candidate
+a003	join two lists	BinOp:Add	list<str>,list<str>	list<str>	[{0}.clone(), {1}.clone()].concat()		builds a new list in both; operands are cloned	own rule	xs + ys	candidate
+a004	join two lists	BinOp:Add	list<int>,list<int>	list<int>	[{0}.clone(), {1}.clone()].concat()		builds a new list in both; operands are cloned	own rule	ns + ms	candidate
+a005	equal bools	Compare:Eq	bool,bool	bool	({0} == {1})			own rule	a == b	candidate
+a006	equal lists	Compare:Eq	list<str>,list<str>	bool	({0} == {1})			own rule	xs == ys	candidate
+a007	equal lists	Compare:Eq	list<int>,list<int>	bool	({0} == {1})			own rule	ns == ms	candidate
+a008	not equal texts	Compare:NotEq	str,str	bool	({0} != {1})			own rule	a != b	candidate
+a009	not equal bools	Compare:NotEq	bool,bool	bool	({0} != {1})			own rule	a != b	candidate
+a010	not equal lists	Compare:NotEq	list<str>,list<str>	bool	({0} != {1})			own rule	xs != ys	candidate
+a011	not equal lists	Compare:NotEq	list<int>,list<int>	bool	({0} != {1})			own rule	ns != ms	candidate
+a012	less than texts	Compare:Lt	str,str	bool	({0} < {1})		Rust compares UTF-8 bytes, Python code points: same order	own rule	a < b	candidate
+a013	less than lists	Compare:Lt	list<str>,list<str>	bool	({0} < {1})		lexicographic in both	own rule	xs < ys	candidate
+a014	less than lists	Compare:Lt	list<int>,list<int>	bool	({0} < {1})		lexicographic in both	own rule	ns < ms	candidate
+a015	less than fractions	Compare:Lt	float,float	bool	({0} < {1})		same IEEE doubles; only reachable from a / b of ints	own rule	a / b < c / d	candidate
+a016	greater than texts	Compare:Gt	str,str	bool	({0} > {1})		Rust compares UTF-8 bytes, Python code points: same order	own rule	a > b	candidate
+a017	greater than lists	Compare:Gt	list<str>,list<str>	bool	({0} > {1})		lexicographic in both	own rule	xs > ys	candidate
+a018	greater than lists	Compare:Gt	list<int>,list<int>	bool	({0} > {1})		lexicographic in both	own rule	ns > ms	candidate
+a019	greater than fractions	Compare:Gt	float,float	bool	({0} > {1})		same IEEE doubles; only reachable from a / b of ints	own rule	a / b > c / d	candidate
+a020	and of texts (returns an operand)	BoolOp:And	str,str	str	(if {0}.is_empty() {{ {0}.clone() }} else {{ {1}.clone() }})		second operand is only evaluated when needed in both	own rule	a and b	candidate
+a021	and of ints (returns an operand)	BoolOp:And	int,int	int	(if {0} == 0 {{ {0} }} else {{ {1} }})		second operand is only evaluated when needed in both	own rule	a and b	candidate
+a022	and of lists (returns an operand)	BoolOp:And	list<str>,list<str>	list<str>	(if {0}.is_empty() {{ {0}.clone() }} else {{ {1}.clone() }})		returns a copy; Python returns the same list object	own rule	xs and ys	candidate
+a023	or of texts (returns an operand)	BoolOp:Or	str,str	str	(if !{0}.is_empty() {{ {0}.clone() }} else {{ {1}.clone() }})		second operand is only evaluated when needed in both	own rule	a or b	candidate
+a024	or of ints (returns an operand)	BoolOp:Or	int,int	int	(if {0} != 0 {{ {0} }} else {{ {1} }})		second operand is only evaluated when needed in both	own rule	a or b	candidate
+a025	or of lists (returns an operand)	BoolOp:Or	list<str>,list<str>	list<str>	(if !{0}.is_empty() {{ {0}.clone() }} else {{ {1}.clone() }})		returns a copy; Python returns the same list object	own rule	xs or ys	candidate
+a026	remainder with the sign of the divisor	BinOp:Mod	int,int	int	((({0} % {1}) + {1}) % {1})		zero divisor panics where Python raises ZeroDivisionError; intermediate sum can overflow near i64 limits	own rule	a % b	candidate
+a027	text found in text	Compare:In	str,str	bool	({1}.contains(&{0}))		empty text is contained in every text in both	own rule	a in b	candidate
+a028	text found in list	Compare:In	str,list<str>	bool	({1}.contains(&{0}))			own rule	a in xs	candidate
+a029	int found in list	Compare:In	int,list<int>	bool	({1}.contains(&{0}))			own rule	k in ns	candidate
+a030	text missing from text	Compare:NotIn	str,str	bool	(!{1}.contains(&{0}))		empty text is contained in every text in both	own rule	a not in b	candidate
+a031	text missing from list	Compare:NotIn	str,list<str>	bool	(!{1}.contains(&{0}))			own rule	a not in xs	candidate
+a032	int missing from list	Compare:NotIn	int,list<int>	bool	(!{1}.contains(&{0}))			own rule	k not in ns	candidate
+a033	text of a bool	Call:str	bool	str	(if {0} {{ String::from("True") }} else {{ String::from("False") }})			own rule	str(b)	candidate
+a034	text of None	Call:str	none	str	String::from("None")			own rule	str(None)	candidate
+a035	repeat a text	BinOp:Mult	str,int	str	{0}.repeat(std::cmp::max(0, {1}) as usize)		negative count gives empty text in both	own rule	s * n	candidate
+a036	repeat a text	BinOp:Mult	int,str	str	{1}.repeat(std::cmp::max(0, {0}) as usize)		negative count gives empty text in both	own rule	n * s	candidate
+a037	repeat a list	BinOp:Mult	list<str>,int	list<str>	std::iter::repeat({0}.clone()).take(std::cmp::max(0, {1}) as usize).flatten().collect::<Vec<String>>()		negative count gives empty list in both	own rule	xs * n	candidate
+a038	repeat a list	BinOp:Mult	list<int>,int	list<int>	{0}.repeat(std::cmp::max(0, {1}) as usize)		negative count gives empty list in both	own rule	ns * n	candidate
+a039	copy of a list	Call:list	list	same	{0}.clone()		copy in both	own rule	list(xs)	candidate
+a040	characters of a text as a list	Call:list	str	list<str>	{0}.chars().map(|c| c.to_string()).collect::<Vec<String>>()		one item per code point in both	own rule	list(s)	candidate
+a041	negate an int	UnaryOp:USub	int	int	(-({0}))		overflow at the most negative i64 panics; Python ints are unbounded	own rule	-a	candidate
+a042	all but the last k characters	Subscript:slice_to_neg	str,int	str	{0}.chars().take((if {1} == 0 {{ 0 }} else {{ ({0}.chars().count() as i64 - {1}).max(0) }}) as usize).collect::<String>()		counts code points like Python	own rule	s[:-1]	candidate
+a043	all but the last k items	Subscript:slice_to_neg	list<str>,int	list<str>	{0}[..(if {1} == 0 {{ 0 }} else {{ ({0}.len() as i64 - {1}).max(0) }}) as usize].to_vec()		k larger than the length gives an empty list in both; [:-0] is empty in both	own rule	xs[:-1]	candidate
+a044	all but the last k items	Subscript:slice_to_neg	list<int>,int	list<int>	{0}[..(if {1} == 0 {{ 0 }} else {{ ({0}.len() as i64 - {1}).max(0) }}) as usize].to_vec()		k larger than the length gives an empty list in both; [:-0] is empty in both	own rule	ns[:-1]	candidate
+a045	true division of ints	BinOp:Div	int,int	float	({0} as f64 / if {1} == 0 {{ panic!("division by zero") }} else {{ {1} as f64 }})		zero divisor panics like ZeroDivisionError; ints above 2^53 lose precision before dividing (Python rounds once)	own rule	a / b	candidate

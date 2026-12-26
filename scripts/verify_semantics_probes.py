@@ -53,8 +53,8 @@ def main(a):
     rep_path = a[a.index("--report") + 1] if "--report" in a else out + ".report.json"
     files = [x for x in a if x.endswith(".txt")]
     direction = a[a.index("--direction") + 1] if "--direction" in a else "both"
-    py_v = subprocess.run([sys.executable, "-V"], capture_output=True, text=True).stdout.strip()
-    rs_v = subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout.strip()
+    py_v = subprocess.run([sys.executable, "-V"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
+    rs_v = subprocess.run(["rustc", "-V"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
     kept, bad, seen = [], [], set()
     td = tempfile.mkdtemp()
     for p in files:

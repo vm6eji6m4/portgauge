@@ -55,6 +55,7 @@ PortGauge 的做法像考試：
 | 叫 AI 再出一批刁鑽的題目，找出差異後修 | 🧪 新功能，包在 `portgauge run` 裡 |
 | 用你平常真正在跑的資料來比對、測速（`record`／`shadow`／`speed --real`） | 🧪 新功能，只支援沒有副作用的函式 |
 | 每個函式各自量快慢，建議哪幾個值得換 | 🧪 新功能 |
+| 完全不叫 AI，一句一句查表改寫（`python -m portgauge.adapters.python_src.sentence`） | 🔬 實驗中，目前只會很單純的寫法 |
 
 ### 老實說：目前的成績
 
@@ -63,6 +64,9 @@ PortGauge 的做法像考試：
 - **不一定會變快**：同一批 5 段裡，只有 1 段變快。有些反而變慢，因為 Python 和 Rust 之間一直來回，或 Python 底下本來就是很快的 C。
 
 - **拿真實在跑的資料比**（一個小模組）：8,791 次呼叫，答案 0 次不同；但只有一個函式明顯變快（1.71 秒變 0.07 秒），有些反而更慢。
+
+- **不叫 AI、只查表的實驗**：86 條規則，90 個例子（45 個該會的、45 個該拒絕的）全對。但拿三個沒看過的公開模組來考，只有 0%、2%、12% 的句子查得到；遇到不會的，它會留下 `todo!()` 並列出來，不會亂猜。離實用還很遠，放上來是想讓大家看到真實的進度。
+- **自己出的題全過，不代表真的對**：我們用同一套做法寫了一支文件檢查工具，自己做的測試檔全部通過；換成 74 份辦公軟體附的真檔，好檔裡有 47 份被誤判。修好之後，真檔也成了固定的考題。所以請務必拿你真正在用的資料再考一次。
 
 所以現在的建議是：**先試，一個函式一個函式量，真的變快才換。**
 
@@ -75,6 +79,8 @@ PortGauge 的做法像考試：
 | [`compare`](examples/real/compare/) | 比對校對前後的文字 | 0 | 很明顯（長文 3.2 秒變 0.046 秒） |
 | [`covered_seconds`](examples/real/covered_seconds/) | 算時間軸蓋了幾秒 | 0 | 單看函式快約 3 倍，實際使用幾乎感覺不到 |
 | [`in_regions`](examples/real/in_regions/) | 判斷時間點在不在區段內 | 0 | 實際使用沒有變快（原本就只有一行） |
+
+另外，我們自己每天在用的十多支小工具（照片整理、搜尋索引、備份、紀錄檔整理等），也已經照「答案一樣才換、Python 版留著當後路」這個原則改成 Rust。那些是 AI 整支重寫、再逐題比對，不是用 `portgauge run` 一鍵轉的。
 
 ### 安裝
 
@@ -199,6 +205,7 @@ Your Python code
 | A second round of tricky inputs written by the model, then repair | 🧪 New; part of `portgauge run` |
 | Comparing and timing on the data you really run (`record` / `shadow` / `speed --real`) | 🧪 New; functions without side effects only |
 | Timing each function and saying which are worth switching on | 🧪 New |
+| Rewriting statement by statement from a table, with no AI at all (`python -m portgauge.adapters.python_src.sentence`) | 🔬 Experiment; only very simple code so far |
 
 ### Results so far, honestly
 
@@ -207,6 +214,9 @@ Your Python code
 - **Faster is not guaranteed:** only 1 of those 5 got faster. Some got slower, because calls kept crossing between Python and Rust, or because the Python was already running fast C underneath.
 
 - **On real calls** (one small module): 8,791 calls, 0 different answers; but only one function got much faster (1.71 s to 0.07 s) and some got slower.
+
+- **The no-AI, table-only experiment:** 86 rules, and all 90 examples (45 it should convert, 45 it should refuse) come out right. On three public modules it had never seen, the table covered only 0%, 2% and 12% of the statements. What it cannot convert stays a `todo!()` and is listed; it does not guess. This is far from practical, and is here so you can see where it really stands.
+- **Passing your own tests is not enough:** we wrote a document checker the same way, and it passed every test file we had made. Then we tried 74 real files that ship with an office suite, and 47 good ones were misjudged. After the fix, those real files became part of the tests. So please check again with the data you really use.
 
 So for now: **try it, measure function by function, and switch only what is really faster.**
 
@@ -219,6 +229,8 @@ Three functions of a speech-to-text tool, converted, tested and switched on (the
 | [`compare`](examples/real/compare/) | compares text before and after proofreading | 0 | much faster (long text: 3.2 s to 0.046 s) |
 | [`covered_seconds`](examples/real/covered_seconds/) | seconds covered on a timeline | 0 | about 3x on the function alone, not noticeable in use |
 | [`in_regions`](examples/real/in_regions/) | is a time inside a region | 0 | no noticeable gain in use (it was one line already) |
+
+Besides these, a dozen or so small tools we use every day (photo sorting, search indexes, backup, log rotation and so on) have moved to Rust under the same rule: switch only when the answers match, and keep the Python version as a fallback. Those were rewritten whole by an AI and then compared case by case, not converted with one `portgauge run`.
 
 ### Install
 
