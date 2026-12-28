@@ -476,7 +476,8 @@ def _run_whole(args):
     maturin = args.maturin or shutil.which("maturin")
     if not maturin:
         raise D.PortGaugeError("maturin not found: put it on PATH or give --maturin <path>", 2)
-    if subprocess.run([python, "-c", "import pytest"], capture_output=True).returncode != 0:
+    from .limits import sandbox_env
+    if subprocess.run([python, "-c", "import pytest"], env=sandbox_env(), capture_output=True).returncode != 0:
         raise D.PortGaugeError(f"{python} has no pytest (it runs your tests): give --python <the project's interpreter>", 2)
     target = args.target or _module_target(root)
     work = args.work or _unit_dir(root, target)

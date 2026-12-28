@@ -25,6 +25,37 @@ POLL_S = 0.05
 _FULL = 0.98          # peak memory at or above this share of the limit counts as "limit reached" (the allocation that would pass it fails)
 
 
+# What a program we did not write gets from our environment. Windows needs the system variables to start Python and load DLLs; nothing else
+# (no keys, tokens, proxies, user profile) is passed on.
+KEEP_ENV = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+            "PG_ALLOW_NET", "TMPDIR")
+# A build also needs to find the Rust toolchain, its package cache and the linker. Still by name: the code being built can read the environment
+# while it compiles (`option_env!`), so registry tokens and proxies (they can hold a password) stay out.
+BUILD_ENV = ("CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTFLAGS", "CARGO_TARGET_DIR", "CARGO_INCREMENTAL", "CARGO_NET_OFFLINE", "HOME", "USERPROFILE",
+             "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+             "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "LIB", "LIBPATH", "INCLUDE", "VSINSTALLDIR", "VCINSTALLDIR",
+             "VCTOOLSINSTALLDIR", "WINDOWSSDKDIR", "WINDOWSSDKVERSION", "UNIVERSALCRTSDKDIR", "UCRTVERSION", "CC", "CXX", "AR", "LD_LIBRARY_PATH",
+             "PKG_CONFIG_PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+             "RUSTC", "RUSTC_WRAPPER", "RUSTDOCFLAGS", "CARGO_ENCODED_RUSTFLAGS", "LIBRARY_PATH", "CPATH", "LIBCLANG_PATH", "VSCMD_ARG_TGT_ARCH",
+             "VISUALSTUDIOVERSION", "WINDOWSLIBPATH", "WINDOWSSDKBINPATH", "SSL_CERT_FILE", "CARGO_HTTP_CAINFO", "CARGO_HTTP_CHECK_REVOKE")
+BUILD_ENV_PREFIXES = ("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_")
+
+
+def sandbox_env(**more):
+    """Environment for running someone else's code: everything cleared except what the interpreter needs (no keys, no tokens, no proxies)."""
+    env = {k: v for k, v in os.environ.items() if k.upper() in KEEP_ENV}
+    env["PYTHONUTF8"] = "1"            # the child reads and prints UTF-8 whatever the console code page is
+    env.update(more)
+    return env
+
+
+def build_env(**more):
+    """Environment for building converted code: sandbox_env plus what cargo, rustc, maturin and the linker need."""
+    env = {k: v for k, v in os.environ.items() if k.upper() in BUILD_ENV or k.upper().startswith(BUILD_ENV_PREFIXES)}
+    env.update(sandbox_env(**more))
+    return env
+
+
 class Limited:
     def __init__(self):
         self.returncode, self.stdout, self.stderr = None, "", ""

@@ -168,10 +168,10 @@ def run(cfg, c, key, workspace=None, target_dir=None, release=False):
         f.write(code)
     cargo = find_cargo()
     t0 = time.time()
-    env = dict(os.environ, PG_GOLDEN_DIR=d, CARGO_TARGET_DIR=(target_dir or _ensure_target(ws, "main")) + ("_release" if release else ""))
+    from ... import limits as L
+    env = L.build_env(PG_GOLDEN_DIR=d, CARGO_TARGET_DIR=(target_dir or _ensure_target(ws, "main")) + ("_release" if release else ""))
     if release:
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C overflow-checks=on").strip()
-    from ... import limits as L
     # build and run are two steps so the converted code runs under the SAME limits as the Python source (limits.py); the compiler gets its own
     b = L.run_limited([cargo, "test", "--offline", "--no-run", "--message-format=json"] + (["--release"] if release else []) + ["--test", test_name],
                       cwd=ws, env=env, timeout_s=L.BUILD_TIMEOUT_S, mem_mb=L.BUILD_MEM_MB)
@@ -187,7 +187,7 @@ def run(cfg, c, key, workspace=None, target_dir=None, release=False):
         tail = [ln for ln in (b.stderr or "").splitlines() if ln.startswith("error")][:3]
         raise PortGaugeError("pair could not build the test (" + (b.reason(L.BUILD_TIMEOUT_S, L.BUILD_MEM_MB) or "compile error") + "): "
                              + " | ".join(tail or [(b.stderr or "").strip()[-200:]]), 1)
-    r = L.run_limited([exe, "--nocapture"], cwd=ws, env=env)
+    r = L.run_limited([exe, "--nocapture"], cwd=ws, env=L.sandbox_env(PG_GOLDEN_DIR=d))
     if r.status != "ok":
         raise PortGaugeError("converted function: " + r.reason(L.DEFAULT_TIMEOUT_S, L.DEFAULT_MEM_MB) + " (the round fails; same limits as the Python source)", 1)
     secs = round(time.time() - t0, 2)

@@ -18,6 +18,8 @@ import sys
 import time
 from pathlib import Path
 
+from ...limits import build_env, sandbox_env
+
 RULES_TSV = Path(__file__).resolve().parents[2] / "knowledge" / "py-rust" / "sentence_rules.tsv"
 
 
@@ -503,7 +505,7 @@ def main(argv=None):
     cv = Conv()
     cv.learn_own(tree)
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")]
-    work = Path(a.work or os.path.join(os.environ.get("TEMP", "."), "pg_sentence_" + Path(a.module).stem))
+    work = Path(a.work or os.path.join(os.environ.get("TEMP", "."), "pg_sentence_" + Path(a.module).stem)).resolve()
     (work / "src").mkdir(parents=True, exist_ok=True)
     parts, tot_ok, all_holes, sigs, unconverted = [], 0, [], {}, []
     unconv_stmts = 0
@@ -548,7 +550,7 @@ def main(argv=None):
     helper = "pub trait Show { fn j(&self) -> String; }\nimpl Show for String { fn j(&self) -> String { format!(\"{:?}\", self) } }\nimpl Show for i64 { fn j(&self) -> String { self.to_string() } }\nimpl Show for bool { fn j(&self) -> String { self.to_string() } }\nfn show<T: Show>(v: T) { println!(\"{}\", v.j()); }\n"
     (work / "src" / "main.rs").write_text(prelude + helper + "\n\n".join(parts) + "\n\nfn main() {\n" + "\n".join(mains) + "\n}\n", encoding="utf-8")
     t1 = time.perf_counter()
-    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
+    env = build_env(CARGO_TARGET_DIR=str(work / "target"))
     chk = subprocess.run(["cargo", "check", "--offline", "--quiet"], cwd=work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
     holes_n = sum(1 for h in all_holes if not str(h[-2]).startswith("(whole method")) + unconv_stmts  # whole-method holes are counted once, in unconv_stmts
     result = {"module": a.module, "functions": len(funcs), "unconverted_functions": unconverted,
@@ -558,7 +560,12 @@ def main(argv=None):
     if chk.returncode != 0:
         result["cargo_check_stderr"] = chk.stderr[-1500:]
     elif mains:
-        run = subprocess.run(["cargo", "run", "--offline", "--quiet"], cwd=work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        # built with the names a compiler needs, run with less: the converted code does not see the user's folders
+        made = subprocess.run(["cargo", "build", "--offline", "--quiet"], cwd=work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        exe = work / "target" / "debug" / ("pg_sentence" + (".exe" if os.name == "nt" else ""))
+        if made.returncode != 0:
+            result["cargo_build_stderr"] = made.stderr[-1500:]
+        run = subprocess.run([str(exe)], cwd=work, env=sandbox_env(), capture_output=True, text=True, encoding="utf-8", errors="replace") if made.returncode == 0 else made
         got = run.stdout.splitlines()
         result["answers_equal"] = got == expected
         result["cases"] = len(expected)

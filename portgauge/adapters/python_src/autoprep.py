@@ -270,7 +270,7 @@ def rank_units(root, python, workdir, tests=None, top=3):
 
 # ---- running ---------------------------------------------------------------------------------------------------------------------------------------
 def _run(python, args, cwd, timeout, mem=4096):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
+    env = L.sandbox_env(PYTHONDONTWRITEBYTECODE="1")      # the project's own code and tests: no key or token of ours
     return L.run_limited([python, "-X", "utf8", str(LAUNCH)] + args, cwd=str(cwd), env=env, timeout_s=timeout, mem_mb=mem)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-28
+
+- Security: keys and tokens in your environment no longer reach code PortGauge did not write. Before, the project's own tests (in `run`),
+  the converted functions (in `pair`), and the build of the converted code could read every environment variable. Now they get the system
+  variables they need, by name (`portgauge/limits.py`: `sandbox_env`, `build_env`). Your own command in `record`/`shadow` and the model
+  program you choose still get your whole environment. If a build needs a proxy, set it in cargo's own config file.
+
 ## 2026-12-25
 
 - New, experimental: `python -m portgauge.adapters.python_src.sentence <module.py>` rewrites a module statement by statement from a rule table

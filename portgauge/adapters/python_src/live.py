@@ -110,6 +110,7 @@ def run(workdir, mode, command):
     paths = [str((Path(unit["root"]) / p).resolve()) for p in unit.get("paths") or ["."]]
     cfg = {"mode": mode, "paths": paths, "points": unit["points"], "out": str(out), "native_dir": str(workdir / "native_final")}
     (out / "live.json").write_text(json.dumps(cfg), encoding="utf-8")
+    # the whole environment on purpose: the user's own program, started by the user's own command, needs its own settings
     env = dict(os.environ, PG_LIVE=str(out / "live.json"), PG_LIVE_CODE=str(HERE),
                PYTHONPATH=str(out) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
     code = subprocess.run(command, env=env).returncode      # the user's own program: no limits, its output goes where it always goes

@@ -10,6 +10,7 @@ import subprocess
 import zipfile
 
 from ...core.db import PortGaugeError
+from ...limits import build_env
 from . import find_cargo
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -60,7 +61,7 @@ def write_binding(workspace, items, outdir):
 def build(outdir, pkgdir, maturin, python):
     """maturin build --release -i <python>; unpack the wheel into pkgdir. Returns the wheel path. Network is needed only to fetch pyo3 once."""
     cargo = find_cargo()
-    env = dict(os.environ)
+    env = build_env()
     env["PATH"] = os.path.dirname(cargo) + os.pathsep + env.get("PATH", "")
     wheels = os.path.join(outdir, "wheels")
     p = subprocess.run([maturin, "build", "--release", "-i", python, "--out", wheels], cwd=outdir, env=env, capture_output=True, text=True,

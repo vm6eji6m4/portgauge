@@ -4,6 +4,7 @@ import os
 import re
 import sys
 from ...core.db import PortGaugeError
+from ...limits import sandbox_env
 from .analyze import classify_state, neutral_from_value as value_type   # noqa: F401  (value_type: neutral type name of a value)
 
 NAME = "python"
@@ -400,17 +401,6 @@ def _state_note(st, qualname, per):
     d = per[qualname]
     parts = [f"{n}({'mutates' if n in d['mutates'] else 'reads'} {st[n]['kind']} {st[n]['py_kind']})" for n in sorted(set(d["reads"]) | set(d["mutates"]))]
     return "module state: " + ", ".join(parts) if parts else ""
-
-
-KEEP_ENV = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
-            "PG_ALLOW_NET")   # Windows needs the system variables to start Python and load DLLs; nothing else (no keys, tokens, proxies, user profile) is passed on
-
-
-def sandbox_env():
-    """Environment for running someone else's code: everything cleared except what the interpreter needs (no keys, no tokens, no proxies)."""
-    env = {k: v for k, v in os.environ.items() if k.upper() in KEEP_ENV}
-    env["PYTHONUTF8"] = "1"            # the child reads and prints UTF-8 whatever the console code page is
-    return env
 
 
 def call_function(source_root, file, qualname, inputs, fresh=False, python=None, limit_s=None, limit_mb=None):

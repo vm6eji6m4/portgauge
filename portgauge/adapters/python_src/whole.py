@@ -82,7 +82,7 @@ def build(python, maturin, cache, rd, code):
     (crate / "src" / "lib.rs").write_text(code, encoding="utf-8")
     wheels = rd / "wheels"
     shutil.rmtree(wheels, ignore_errors=True)
-    env = dict(os.environ, CARGO_TARGET_DIR=str(cache))
+    env = L.build_env(CARGO_TARGET_DIR=str(cache))
     env["PATH"] = env["PATH"] + os.pathsep + str(Path.home() / ".cargo/bin")
     r = L.run_limited([maturin, "build", "--release", "-i", python, "-m", str(crate / "Cargo.toml"), "-o", str(wheels)], cwd=str(crate), env=env,
                       timeout_s=L.BUILD_TIMEOUT_S, mem_mb=L.BUILD_MEM_MB)
@@ -293,6 +293,7 @@ def model_ask(adapter, cfg=None, model=None, timeout_s=1500):
             exe = shutil.which(m.command[0])
             if not exe:
                 raise A.PortGaugeError(f"model program {m.command[0]!r} not found on PATH", 2)
+            # the whole environment on purpose: the model program needs its own login
             r = L.run_limited([exe] + m.command[1:] + m.extra + ["Read the file TASK.md in the current directory and do exactly what it says. Reply with the final answer only."],
                               cwd=str(rundir), env=dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE="true"), timeout_s=timeout_s, mem_mb=6144)
             text = r.stdout or r.stderr

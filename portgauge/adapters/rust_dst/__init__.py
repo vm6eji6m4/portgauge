@@ -56,8 +56,8 @@ def check(workspace, key, offline=True, target_dir=None):
     cargo = find_cargo()
     cmd = [cargo, "check", "--message-format=json"] + (["--offline"] if offline else [])
     t0 = time.time()
-    env = dict(os.environ, CARGO_TARGET_DIR=target_dir or ensure_target(workspace, "main"))
     from ... import limits as L
+    env = L.build_env(CARGO_TARGET_DIR=target_dir or ensure_target(workspace, "main"))
     r = L.run_limited(cmd, cwd=workspace, env=env, timeout_s=L.BUILD_TIMEOUT_S, mem_mb=L.BUILD_MEM_MB)
     if r.status != "ok":
         raise PortGaugeError("cargo check: " + r.reason(L.BUILD_TIMEOUT_S, L.BUILD_MEM_MB), 1)
