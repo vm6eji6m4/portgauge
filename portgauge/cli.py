@@ -487,8 +487,12 @@ def _run_whole(args):
         _emit(args, res, f"{res['state']}: {res.get('why') or 'no round produced a build'}")
         return 1
     s, rec, att = res["score"], res["recommendation"], res.get("attack", {})
+    verdict = {"correct": "yes", "first-match-only": "NOT SHOWN, first match only: no inputs that aim at a difference were tried; do not put it into use"}.get(s["verdict"], "NO")
     lines = [f"{target}: {', '.join(res['unit'])}",
-             f"correct: {'yes' if s['correct'] else 'NO'}  (tests {s['tests']}, recorded inputs {s['questions']}, planted errors missed: {s['planted']['missed']})"]
+             f"correct: {verdict}  (tests {s['tests']}, recorded inputs {s['questions']}, planted errors missed: {s['planted']['missed']})"]
+    lines += [f"does not count: {x}" for x in [*s["cheating"], *s["not_native"]]]
+    b = s["borrowed"]
+    lines.append(f"built-in features of the source language that the converted code still calls: {b['places']} place(s)" + ("".join(f", {k} x{n}" for k, n in b["names"].items())))
     if att.get("state") == "ran":
         lines.append(f"differences on new inputs, visible/held-out half: {att['before']} before repair, {att['after']} after")
         for w in att.get("error_wording_differs", []):
@@ -531,6 +535,8 @@ def _advice(A, work, speed, usable):
     if not usable or speed["ratio"] is None or not saved.is_file():
         return ""
     score = dict(json.loads(saved.read_text(encoding="utf-8"))["score"], speed_ratio=speed["ratio"])
+    if "verdict" not in score:      # saved by a version that called a build correct without inputs aimed at a difference
+        score.update(correct=False, matches=False)
     rec = A.recommend(score)
     speed["recommendation"] = rec
     return f"\nrecommendation on your real inputs: {rec['advice']} ({rec['why']})"
@@ -727,8 +733,8 @@ def build_parser():
     a.add_argument("--maturin", help="path to the builder (default: maturin on PATH)")
     a.add_argument("--tests", help="where the tests are, when they are not found")
     a.add_argument("--work", help="working folder (default: .portgauge/whole/<target>)")
-    a.add_argument("--no-attack", action="store_true", help="skip the search for differing inputs")
-    a.add_argument("--force", action="store_true", help="recommend switching even when it is not faster")
+    a.add_argument("--no-attack", action="store_true", help="skip the search for differing inputs (the result is then never called correct)")
+    a.add_argument("--force", action="store_true", help="recommend switching even when it is not faster (never one that was not shown to be correct)")
     a.add_argument("--per-function", action="store_true", help="the function-by-function flow: inventory -> prepare -> convert; kill it and --resume")
     a.add_argument("--adapter", help="model adapter (claude | agy | cmd:<name> | fake); required")
     a.add_argument("--decision-adapter")

@@ -67,6 +67,7 @@ PortGauge 的做法像考試：
 
 - **不叫 AI、只查表的實驗**：86 條規則，90 個例子（45 個該會的、45 個該拒絕的）全對。但拿三個沒看過的公開模組來考，只有 0%、2%、12% 的句子查得到；遇到不會的，它會留下 `todo!()` 並列出來，不會亂猜。離實用還很遠，放上來是想讓大家看到真實的進度。
 - **自己出的題全過，不代表真的對**：我們用同一套做法寫了一支文件檢查工具，自己做的測試檔全部通過；換成 74 份辦公軟體附的真檔，好檔裡有 47 份被誤判。修好之後，真檔也成了固定的考題。所以請務必拿你真正在用的資料再考一次。
+- **「正確」的標準變嚴了**（12-29）：我們做了一批故意寫錯或作弊的改寫版來考自己，發現舊版有漏洞，例如把原本的 Python 偷叫回來用也會過。現在題目被改過、題數不夠、偷用原版、沒有試過刁鑽題目，都不會說「正確」。舊版說過正確的，請用新版再跑一次。
 
 所以現在的建議是：**先試，一個函式一個函式量，真的變快才換。**
 
@@ -217,6 +218,7 @@ Your Python code
 
 - **The no-AI, table-only experiment:** 86 rules, and all 90 examples (45 it should convert, 45 it should refuse) come out right. On three public modules it had never seen, the table covered only 0%, 2% and 12% of the statements. What it cannot convert stays a `todo!()` and is listed; it does not guess. This is far from practical, and is here so you can see where it really stands.
 - **Passing your own tests is not enough:** we wrote a document checker the same way, and it passed every test file we had made. Then we tried 74 real files that ship with an office suite, and 47 good ones were misjudged. After the fix, those real files became part of the tests. So please check again with the data you really use.
+- **"Correct" is now harder to get** (Dec 29): we tested PortGauge itself with conversions that were wrong or cheating on purpose, and the old version let some through, for example one that quietly called the original Python. Now a build is not called correct when the questions were changed or are missing, when it uses the original, or when no hard inputs were tried. If an older version said "correct", please run it again.
 
 So for now: **try it, measure function by function, and switch only what is really faster.**
 

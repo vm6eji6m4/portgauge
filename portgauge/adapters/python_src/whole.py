@@ -34,8 +34,25 @@ FEEDBACK_TESTS, FEEDBACK_DIFFS = 40, 30
 REJECTED = 10 ** 6      # a draft that cannot be judged is never preferred over one that can
 RUNS_PYTHON = re.compile(r"""getattr\(\s*(intern!\([^)]*)?"(exec|eval|compile)"|\b(from_code|run_bound|eval_bound|from_code_bound)\b|\b(py|python)\.(run|eval)\b""")
 
+STARTS_PROGRAM = re.compile(r'\bstd::process\b|\bprocess::Command\b|\bCommand::new\b|\bCreateProcess|"subprocess"')
+PYTHON_STARTS = re.compile(r"\bsubprocess\b|\bos\s*\.\s*(system|popen|spawn|exec|startfile)")
+
 
 PYTHON_DEF = re.compile(r"^[ ]*(def|class)[ ]+[A-Za-z_]", re.M)
+
+
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+BORROWS = re.compile(r'\b(?:import|import_bound)\(\s*(?:py\s*,\s*)?(?:intern!\([^,()]*,\s*)?"([\w.]+)"'
+                     r'|\b(?:getattr|call_method[01]?)\(\s*(?:intern!\([^,()]*,\s*)?"(\w+)"')
+
+
+def borrowed(code):
+    """Python features the converted code calls by name, for the report: {"modules": {name: places}, "names": {name: places}, "places": n}."""
+    mods, names = {}, {}
+    for mod, name in BORROWS.findall(COMMENT.sub(" ", code)):
+        d, k = (mods, mod) if mod else (names, name)
+        d[k] = d.get(k, 0) + 1
+    return {"modules": mods, "names": names, "places": sum(names.values())}
 
 
 def not_native(unit, code, record, count_files):
@@ -45,6 +62,9 @@ def not_native(unit, code, record, count_files):
     m = RUNS_PYTHON.search(code)
     if m and PYTHON_DEF.search(code):      # a one-line constant (a lambda default) is not behaviour; Python def / class text is
         why.append(f"lib.rs runs Python source text ({m.group(0)}); write the behaviour in Rust")
+    m = STARTS_PROGRAM.search(COMMENT.sub(" ", code))
+    if m and not PYTHON_STARTS.search(unit["source"]):
+        why.append(f"lib.rs starts another program ({m.group(0)}); the original does not")
     called = {op["n"] for ep in json.loads(Path(record).read_text(encoding="utf-8"))["episodes"] for op in ep["ops"]}
     required = {n for n in called if n != "__init__" and re.search(rf"\bdef {re.escape(n)}\b", unit["source"])}
     counted = set()
@@ -99,8 +119,7 @@ def build(python, maturin, cache, rd, code):
 class _Folder:
     def __init__(self, workdir, python, maturin):
         self.wd, self.python, self.maturin = Path(workdir), python, maturin
-        read = lambda n: json.loads((self.wd / n).read_text(encoding="utf-8"))
-        self.unit, self.frozen, self.base = read("unit.json"), read("frozen.json"), read("baseline.json")
+        self.unit, self.frozen, self.base = (A.Vault.of(workdir).data[n] for n in ("unit.json", "frozen.json", "baseline.json"))
 
     def check_a(self, native, rd, code, extra=None):
         """Half A of the tests and questions, plus half A of the attack questions `extra` = (qfile, stable answers). -> (number of differences, feedback)."""
@@ -124,7 +143,7 @@ class _Folder:
         if not tests or got is None:
             out.append(f"The build could not be run ({tr.status}/{rr.status}): {tr.stderr[-1500:]}{rr.stderr[-1500:]}")
             n = max(n, REJECTED)
-        why = not_native(self.unit, code, self.wd / "record.json", (ct, cq))
+        why = not_native(self.unit, code, self.wd / "record.json", (ct, cq)) + A.cheating((ct, cq), [rr], self.frozen.get("replay_processes"))
         if why:
             out += ["REJECTED, this draft does not count:"] + [f"  - {w}" for w in why]
             n = max(n, REJECTED)
@@ -203,14 +222,16 @@ def attack_questions(work, code, native, ask, outdir):
     res = K.attack(work.python, work.wd, lib, native, outdir, lambda d: ask(d, (d / "TASK.md").read_text(encoding="utf-8")))
     if res["state"] != "ran":
         return None
-    o = json.loads((outdir / "replay_o1.json").read_text(encoding="utf-8"))
-    o2 = json.loads((outdir / "replay_o2.json").read_text(encoding="utf-8"))
-    stable = {k: v for k, v in o.items() if o2.get(k) == v and not v[0].startswith("skipped")}
-    return outdir / "questions.json", stable, res["differences"]
+    return outdir / "questions.json", res["stable"], res["differences"]
 
 
 def repair(workdir, code, ask, python, maturin, outdir, rounds=4, qfile=None, stable=None):
     """Attack (unless questions are given), repair on half A, then read half B once. -> result with both halves before and after."""
+    with A.Vault.of(workdir):
+        return _repair(workdir, code, ask, python, maturin, outdir, rounds, qfile, stable)
+
+
+def _repair(workdir, code, ask, python, maturin, outdir, rounds, qfile, stable):
     work, outdir = _Folder(workdir, python, maturin), Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     rd = outdir / "before"
@@ -227,13 +248,20 @@ def repair(workdir, code, ask, python, maturin, outdir, rounds=4, qfile=None, st
     def diffs(native, tag):
         d = outdir / tag
         d.mkdir(exist_ok=True)
-        x, _ = A.replay_outcomes(python, work.unit, A._spec(d, "x", work.unit, native, plain=True), d, "x", qfile, timeout=300)
-        return judge(stable, x) + (x,)
+        x, r = A.replay_outcomes(python, work.unit, A._spec(d, "x", work.unit, native, plain=True), d, "x", qfile, timeout=300)
+        return judge(stable, x) + (x, r)
 
     before = diffs(nd, "before")[0]
     res = {"state": "ran", "attack_questions": len(stable), "before": {h: sum(A.half(k) == h for k in before) for h in "AB"}}
     best, history = work.rounds(ask, outdir, rounds, code=code, extra=(qfile, stable))
-    after, worded, got = diffs(best["native"], "after")      # half B is looked at here for the first time since `before`, and never fed back
+    after, worded, got, plain = diffs(best["native"], "after")      # half B is looked at here for the first time since `before`, and never fed back
+    # once more with the watch on: the inputs that aim at a difference are where a draft would fall back on the original
+    d, seen = outdir / "after", outdir / "after" / "counts_x.json"
+    seen.exists() and seen.unlink()
+    _, r = A.replay_outcomes(python, work.unit, A._spec(d, "w", work.unit, best["native"], count_out=seen), d, "w", qfile, timeout=300)
+    res["cheating"] = A.cheating((seen,), (plain, r), work.frozen.get("replay_processes"))
+    if not seen.exists():
+        res["cheating"].append("the watched run of the attack inputs gave no result")
     res["error_wording_differs"] = [{"id": k, "expected": stable[k][0], "got": got[k][0]} for k in worded]
     res.update(rounds=history, after={h: sum(A.half(k) == h for k in after) for h in "AB"}, A_differences_left=best["n"], native=str(best["native"]))
     (outdir / "lib.rs").write_text(best["code"], encoding="utf-8")
@@ -247,6 +275,14 @@ def convert(root, target, workdir, ask, python, maturin, rounds=4, attack=True, 
     v = A.prepare_safe(root, target, workdir, python, tests)
     if v["verdict"] != "ok":
         return {"state": "refused", "why": v.get("why")}
+    with A.Vault.of(workdir, v["seal"]) as vault:
+        res = _convert(workdir, v, vault, ask, python, maturin, rounds, attack, force, say)
+    if res["state"] == "converted":
+        (workdir / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
+def _convert(workdir, v, vault, ask, python, maturin, rounds, attack, force, say):
     work = _Folder(workdir, python, maturin)
     w = A.worth(python, workdir)
     if w["warning"]:
@@ -260,22 +296,24 @@ def convert(root, target, workdir, ask, python, maturin, rounds=4, attack=True, 
     if attack:
         say("looking for inputs on which the two differ")
         rep = repair(workdir, best["code"], ask, python, maturin, workdir / "repair", rounds)
-        res["attack"] = {k: rep[k] for k in ("state", "attack_questions", "before", "after", "rounds", "error_wording_differs") if k in rep}
+        res["attack"] = {k: rep[k] for k in ("state", "attack_questions", "before", "after", "rounds", "error_wording_differs", "cheating") if k in rep}
         if rep["state"] == "ran":
             best = {"code": (workdir / "repair" / "lib.rs").read_text(encoding="utf-8"), "native": Path(rep["native"])}
     say("final scoring: both halves, planted errors, speed")
     score = A.score(python, workdir, best["native"])
     score["speed_by_function"] = A.speed_by_function(python, workdir, best["native"])
-    left = res.get("attack", {}).get("after", {})
+    att = res.get("attack", {})
+    score["borrowed"] = borrowed(best["code"])
     counts = [workdir / "counts_t.json", workdir / "counts_q.json"]
     score["not_native"] = not_native(work.unit, best["code"], workdir / "record.json", counts)
-    score["correct"] = bool(score["correct"] and not any(left.values()) and not score["not_native"])
+    if any(att.get("after", {}).values()) or score["not_native"]:
+        score["matches"] = False
+    A.settle(score, att.get("attack_questions", 0) if att.get("state") == "ran" else 0, [*att.get("cheating", []), *vault.check()])
     res.update(score=score, recommendation=A.recommend(score, force), native=str(best["native"]))
     out = workdir / "native_final"
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(best["native"], out)
     (workdir / "lib.rs").write_text(best["code"], encoding="utf-8")
-    (workdir / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     return res
 
 

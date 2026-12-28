@@ -54,7 +54,7 @@ class LiveTest(unittest.TestCase):
         from portgauge.adapters.python_src import autoprep as A
         for correct, ratio, advice in ((True, 0.2, "switch"), (True, 0.95, "keep-python"), (False, 0.2, "keep-python")):
             with tempfile.TemporaryDirectory() as d:
-                (Path(d) / "result.json").write_text(json.dumps({"score": {"correct": correct, "speed_ratio": 0.5}}), encoding="utf-8")
+                (Path(d) / "result.json").write_text(json.dumps({"score": {"correct": correct, "verdict": "correct" if correct else "not-correct", "speed_ratio": 0.5}}), encoding="utf-8")
                 speed = {"ratio": ratio}
                 cli._advice(A, Path(d), speed, True)
                 self.assertEqual(speed["recommendation"]["advice"], advice)

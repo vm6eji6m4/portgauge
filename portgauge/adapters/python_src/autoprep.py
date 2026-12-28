@@ -19,6 +19,7 @@ from pathlib import Path
 
 from ... import limits as L
 from ...core.db import PortGaugeError
+from .vault import Vault, seal_of
 
 HERE = Path(__file__).resolve().parent
 LAUNCH = HERE / "launch.py"
@@ -303,8 +304,14 @@ def replay_outcomes(python, unit, spec, workdir, tag, questions, timeout=900, pe
     outp = Path(workdir) / f"replay_{tag}.json"
     outp.exists() and outp.unlink()
     args = [str(spec), "replay", str(questions), str(outp)] + (["perf"] if perf else []) + ([mode] if mode else [])
+    asked = Path(questions).read_bytes()
     r = _run(python, args, unit["root"], timeout)
-    return (json.loads(outp.read_text(encoding="utf-8")) if outp.exists() else None), r
+    r.tampered = not Path(questions).exists() or Path(questions).read_bytes() != asked
+    if r.tampered:      # the program that answers may not change the questions
+        Path(questions).write_bytes(asked)
+    got = json.loads(outp.read_text(encoding="utf-8")) if outp.exists() else None
+    outp.exists() and outp.unlink()      # answers never stay on disk: a later draft could read them
+    return got, r
 
 
 _MISSING = re.compile(r"No module named '([\w.]+)'")
@@ -404,10 +411,12 @@ def prepare(root, target, workdir, python, tests=None):
              "not_comparable": {**data["skipped"], "nondeterministic_on_replay": len(flaky_q), "differs_from_recording": len(mismatch), "skipped_on_replay": len(skipped)},
              "calls_by_name": {k: {"calls": v[0], "seconds": v[1]} for k, v in data["stats"].items()}}
     frozen = {"target": target, "tests": {k: {"half": half(k), "outcome": v} for k, v in sorted(tests.items())}, "flaky_tests": flaky_t, "tests_not_reaching_unit": len(untouched),
-              "questions": {k: {"half": half(k), "hash": hashlib.sha256(json.dumps(v).encode()).hexdigest()[:16]} for k, v in sorted(good.items())}, **stats}
+              "questions": {k: {"half": half(k), "hash": hashlib.sha256(json.dumps(v).encode()).hexdigest()[:16]} for k, v in sorted(good.items())},
+              "replay_processes": max((q.processes for q in (q1, q2) if q.processes is not None), default=None), **stats}
     (workdir / "baseline.json").write_text(json.dumps(good), encoding="utf-8")
     (workdir / "frozen.json").write_text(json.dumps(frozen), encoding="utf-8")
-    verdict = {"verdict": "ok", "questions": len(good), "tests": len(tests), "halves": {h: sum(1 for x in good if half(x) == h) for h in "AB"}, **stats}
+    verdict = {"verdict": "ok", "questions": len(good), "tests": len(tests), "halves": {h: sum(1 for x in good if half(x) == h) for h in "AB"}, **stats,
+               "seal": seal_of(workdir)}
     third, own, other = diagnose((r1.stdout or "") + (r1.stderr or "") + (rr.stdout or "") + (rr.stderr or ""), pkg)
     verdict.update(missing_third_party=third, missing_own_files=own)
     if len(good) < MIN_QUESTIONS:
@@ -430,19 +439,52 @@ def prepare(root, target, workdir, python, tests=None):
 SPEED_FLAG = 0.90
 
 
-def score(python, workdir, native_dir, plants=True):
-    """Both halves of tests and questions against the frozen baseline, planted errors, speed (replay of the recorded workload, no wrappers)."""
-    workdir = Path(workdir)
-    unit = json.loads((workdir / "unit.json").read_text(encoding="utf-8"))
-    fz = json.loads((workdir / "frozen.json").read_text(encoding="utf-8"))
-    base = json.loads((workdir / "baseline.json").read_text(encoding="utf-8"))
+def cheating(count_files, runs, allowed):
+    """Reasons why answers do not count, seen while the converted code ran: it used the original (or other Python code brought in from outside), started
+    another program, or changed the questions. runs = results of the replays; allowed = how many processes a replay of the original starts."""
+    notes = {}
+    for f in count_files:
+        if Path(f).exists():
+            for k, n in json.loads(Path(f).read_text(encoding="utf-8")).get("watch", {}).items():
+                notes[k] = notes.get(k, 0) + n
+    why = [f"the converted code runs Python code it should replace: {k}, {n} time(s)" for k, n in sorted(notes.items())]
+    more = max((r.processes for r in runs if r.processes is not None), default=0)
+    if allowed is not None and more > allowed:
+        why.append(f"the converted code starts another program ({more} processes, the original {allowed})")
+    if any(r.tampered for r in runs):
+        why.append("the questions were changed while the converted code ran")
+    return why
+
+
+def score(python, workdir, native_dir, plants=True, attack_questions=0):
+    """Both halves of tests and questions against the frozen baseline, planted errors, speed (replay of the recorded workload, no wrappers).
+    "matches": everything asked came out equal. "correct" also needs attack_questions > 0: inputs that somebody chose to tell the two apart."""
+    with Vault.of(workdir) as vault:
+        res = _score(python, Path(workdir), native_dir, plants, vault)
+        res["cheating"] += vault.check()
+    settle(res, attack_questions)
+    return res
+
+
+def settle(res, attack_questions, more=()):
+    """The verdict and the advice, from what was measured. more = further reasons against it."""
+    res["cheating"] = list(dict.fromkeys([*res["cheating"], *more]))
+    res["attack_questions"] = attack_questions
+    res["matches"] = bool(res["matches"] and not res["cheating"])
+    res["correct"] = bool(res["matches"] and attack_questions > 0)
+    res["verdict"] = "correct" if res["correct"] else "first-match-only" if res["matches"] else "not-correct"
+    res["recommendation"] = recommend(res)
+
+
+def _score(python, workdir, native_dir, plants, vault):
+    unit, fz, base = (vault.data[n] for n in ("unit.json", "frozen.json", "baseline.json"))
     rec = workdir / "record.json"
     ct, cq = workdir / "counts_t.json", workdir / "counts_q.json"
     for f in (ct, cq):
         f.exists() and f.unlink()
     tests, _ = tests_outcomes(python, unit, _spec(workdir, "n_t", unit, native_dir, count_out=ct), workdir, "n")
     got, rr = replay_outcomes(python, unit, _spec(workdir, "n_q", unit, native_dir, count_out=cq), workdir, "n", rec)
-    res = {"tests": {}, "questions": {}}
+    res = {"tests": {}, "questions": {}, "cheating": cheating((ct, cq), [rr], fz.get("replay_processes"))}
     for h in "AB":
         ids = [k for k, v in fz["tests"].items() if v["half"] == h]
         res["tests"][h] = [len(ids) - sum(1 for k in ids if tests.get(k, ["missing"])[0] != fz["tests"][k]["outcome"]), len(ids)]
@@ -476,9 +518,9 @@ def score(python, workdir, native_dir, plants=True):
     invalid = plants and (not called or not (caught or missed))
     res.update(planted={"called": len(called), "caught": len(caught), "missed": missed, "no_effect": noeffect}, scoring_invalid=bool(invalid),
                python_shell_methods=sorted(shell), uncountable=problems, speed=speed, speed_ratio=ratio, speed_flag=bool(ratio is not None and ratio <= SPEED_FLAG))
-    res["correct"] = bool(all(a == b for a, b in list(res["tests"].values()) + list(res["questions"].values())) and tests and got is not None
-                          and not invalid and not missed)
-    res["recommendation"] = recommend(res)
+    asked = sum(n for _, n in res["questions"].values())
+    res["matches"] = bool(all(a == b for a, b in list(res["tests"].values()) + list(res["questions"].values())) and tests and got is not None
+                          and asked and asked == len(base) and not invalid and not missed)
     return res
 
 
@@ -563,11 +605,13 @@ def worth(python, workdir, force=False):
 
 
 def recommend(result, force=False):
-    """Switch or stay, from the measured result of score(): switch only when it is correct AND the speed ratio is <= SPEED_FLAG. `force` switches anyway."""
+    """Switch or stay, from the measured result of score(): switch only when it is correct AND the speed ratio is <= SPEED_FLAG.
+    `force` switches a slower one too, never one that was not shown to be correct."""
     ratio = result.get("speed_ratio")
     if not result.get("correct"):
-        advice, why = "keep-python", "not shown to be correct"
-    elif ratio is None:
+        why = "first match only: no inputs were tried that aim at a difference" if result.get("matches") else "not shown to be correct"
+        return {"advice": "keep-python", "why": why, "forced": False}
+    if ratio is None:
         advice, why = "keep-python", "correct, but the speed could not be measured"
     elif ratio > SPEED_FLAG:
         advice, why = "keep-python", f"correct but not faster (time ratio {ratio:.2f}, needs <= {SPEED_FLAG:.2f})"

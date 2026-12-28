@@ -60,6 +60,7 @@ class Limited:
     def __init__(self):
         self.returncode, self.stdout, self.stderr = None, "", ""
         self.status, self.seconds, self.peak_mb, self.alive_after = "ok", 0.0, 0.0, 0
+        self.processes = None      # how many processes the run started in all, itself included (Windows; None = not counted)
 
     def reason(self, timeout_s, mem_mb):
         if self.status == "timeout":
@@ -116,20 +117,33 @@ if os.name == "nt":
         _k.QueryInformationJobObject(job, 9, ctypes.byref(e), ctypes.sizeof(e), None)
         return e.PeakJobMemoryUsed
 
-    def _active(job):
+    def _account(job):
         a = _ACCT()
         _k.QueryInformationJobObject(job, 1, ctypes.byref(a), ctypes.sizeof(a), None)
-        return a.ActiveProcesses
+        return a
+
+    def _active(job):
+        return _account(job).ActiveProcesses
+
+    _nt = ctypes.WinDLL("ntdll")
+    _nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _nt.NtResumeProcess.restype = ctypes.c_long
+    CREATE_SUSPENDED = 0x4
 
 
 def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
     limit = mem_mb * 1024 * 1024
     job = _make_job(limit)
     t0 = time.time()
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                         creationflags=CREATE_SUSPENDED)      # it runs only once it is in the job: a child it starts at once cannot stay outside
     try:
         if not _k.AssignProcessToJobObject(job, int(p._handle)):
-            raise OSError("AssignProcessToJobObject failed: %d" % ctypes.get_last_error())
+            code = ctypes.get_last_error()
+            p.kill()
+            raise OSError("AssignProcessToJobObject failed: %d" % code)
+        if _nt.NtResumeProcess(int(p._handle)) != 0:
+            raise OSError("NtResumeProcess failed")
         out = err = None
         while True:
             try:
@@ -147,6 +161,7 @@ def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
         if res.status == "ok" and res.peak_mb >= mem_mb * _FULL:
             res.status = "memory"
     finally:
+        res.processes = _account(job).TotalProcesses
         _k.TerminateJobObject(job, 1)                  # children and grandchildren too, also when this call is interrupted
         for _ in range(100):                           # ends within a few ms; wait to be able to say "nothing is left"
             if _active(job) == 0:

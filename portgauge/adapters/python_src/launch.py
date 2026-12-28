@@ -46,7 +46,12 @@ def corrupt(v):
     return None, True
 
 
+WATCH = [None]             # guard.Watch in the runs whose answers count (not in speed runs)
 FLUSH = [lambda: None]      # set in main: writes the count file at once, so a run killed by a timeout (the plant made it loop) still leaves its evidence
+
+
+def watched(label, thunk):
+    return WATCH[0].run(label, thunk) if WATCH[0] else thunk()
 
 
 def make_caller(label, counts, effects, plant, nones=None, skip=False):
@@ -55,7 +60,7 @@ def make_caller(label, counts, effects, plant, nones=None, skip=False):
     def call(thunk):
         counts[label] = counts.get(label, 0) + 1
         if plant != label:
-            r = thunk()
+            r = watched(label, thunk)
             if nones is not None and r is not None:
                 nones.add(label)
             return r
@@ -214,6 +219,11 @@ def main():
     if spec.get("patches"):
         sys.path.insert(0, spec["native_dir"])
         native = importlib.import_module("pg_native")
+        if spec.get("count_out") and not plant:
+            import guard
+            originals = [getattr(importlib.import_module(pt["module"]), pt["attr"]) for pt in spec["patches"]]
+            files = {getattr(sys.modules.get(getattr(o, "__module__", None)), "__file__", None) for o in originals}
+            WATCH[0] = guard.Watch(originals, files, spec.get("paths", []), foreign=mode != "pytest")
         for pt in spec["patches"]:
             obj = getattr(native, pt["native"])
             key = id(obj)
@@ -233,7 +243,8 @@ def main():
     if spec.get("count_out"):
         def dump():
             with open(spec["count_out"], "w", encoding="utf-8") as f:
-                json.dump({"counts": counts, "effects": effects, "problems": problems, "shell": sorted(set(shell)), "returns_value": sorted(nones)}, f)
+                json.dump({"counts": counts, "effects": effects, "problems": problems, "shell": sorted(set(shell)), "returns_value": sorted(nones),
+                           "watch": WATCH[0].notes if WATCH[0] else {}}, f)
         atexit.register(dump)
         if plant:
             first = []

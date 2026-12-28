@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-29
+
+- Changed: `portgauge run` says "correct" only when three things hold: the frozen questions are complete and unchanged, the converted code
+  did the work itself, and inputs aimed at a difference were tried. With `--no-attack` a build that answers everything alike is now reported
+  as a first match only; it is never recommended for use, also not with `--force`. Results saved by earlier versions do not count as correct.
+- Changed: no question at all never passes. The right answers are taken off the disk while converted code runs.
+- New: a build that calls the original function, a copy of it, or another program is not counted as correct. Python built-ins it still
+  calls are listed. Not seen: Python code on threads started from Rust or with `_thread`.
+- If an earlier version called your conversion correct, run it again.
+
 ## 2026-12-28
 
 - Security: keys and tokens in your environment no longer reach code PortGauge did not write. Before, the project's own tests (in `run`),

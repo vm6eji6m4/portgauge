@@ -98,7 +98,7 @@ def attack(python, workdir, lib_rs, native_dir, outdir, ask, focus=()):
     _helper(python, unit, A._spec(outdir, "orig", unit), ["build", outdir / "cases.json", workdir / "record.json", qfile])
     q = json.loads(qfile.read_text(encoding="utf-8"))
     stable, got, diffs = run_questions(python, unit, native_dir, qfile, outdir)
-    res.update(state="ran", cases=len(cases), built=len(q["episodes"]), rejected=len(q["rejected"]), questions=len(stable), differences=diffs,
+    res.update(state="ran", cases=len(cases), built=len(q["episodes"]), rejected=len(q["rejected"]), questions=len(stable), differences=diffs, stable=stable,
                examples={k: {"expected": stable[k], "got": (got or {}).get(k)} for k in diffs[:8]})
     if focus:
         res["planted"] = plants_caught(python, unit, native_dir, qfile, outdir, focus)
