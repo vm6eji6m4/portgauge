@@ -96,6 +96,138 @@ def build(cases, target, record, names=()):
     return {"episodes": episodes, "variants": []}, rejected
 
 
+def fits(v, hint, depth=0):
+    """Is v of the annotated type? None: cannot be told (then it counts as one)."""
+    import collections.abc as C
+    import types
+    import typing
+    origin, inner = typing.get_origin(hint), typing.get_args(hint)
+    if hint in (typing.Any, object) or isinstance(hint, (str, typing.TypeVar)):
+        return None
+    if origin is typing.Annotated:
+        return fits(v, inner[0], depth)
+    if origin in (typing.Union, getattr(types, "UnionType", typing.Union)):
+        got = [fits(v, h, depth) for h in inner]
+        return True if True in got else None if None in got else False
+    if origin is typing.Literal:
+        return any(type(v) is type(x) for x in inner)
+    if hint is None or hint is type(None):
+        return v is None
+    base = origin or hint
+    if not isinstance(base, type):
+        return None
+    if base is float:
+        return isinstance(v, (int, float))
+    if base is complex:
+        return isinstance(v, (int, float, complex))
+    try:
+        ok = isinstance(v, base)
+    except TypeError:
+        return None
+    if not ok or not inner or depth > 4:
+        return ok
+    if base is tuple:
+        if len(inner) == 2 and inner[1] is Ellipsis:
+            parts = [(x, inner[0]) for x in v]
+        elif len(v) != len(inner) and inner != ((),):
+            return False
+        else:
+            parts = list(zip(v, inner))
+    elif isinstance(v, C.Mapping) and len(inner) == 2:
+        parts = [(k, inner[0]) for k in v] + [(x, inner[1]) for x in v.values()]
+    elif isinstance(v, (list, set, frozenset, tuple)) and len(inner) == 1:
+        parts = [(x, inner[0]) for x in v]
+    else:
+        return ok
+    got = [fits(x, h, depth + 1) for x, h in parts[:200]]
+    return False if False in got else None if None in got else True
+
+
+def kind(v, depth=0):
+    """The type of v with the types of what is inside it; int and float count as one, nothing in the tests says that a number has to be whole."""
+    if type(v) in (int, float):
+        return "number"
+    if depth < 3 and isinstance(v, dict):
+        return type(v).__name__, frozenset(kind(k, depth + 1) for k in v), frozenset(kind(x, depth + 1) for x in v.values())
+    if depth < 3 and isinstance(v, (list, tuple, set, frozenset)):
+        return type(v).__name__, frozenset(kind(x, depth + 1) for x in v)
+    return type(v).__name__
+
+
+def like(k, known):
+    """The same outer type as a recorded value, and inside it only types that were recorded inside such values."""
+    if not isinstance(k, tuple):
+        return k in known
+    same = [x for x in known if isinstance(x, tuple) and x[0] == k[0]]
+    return bool(same) and all(like(e, set().union(*(x[i] for x in same))) for i in range(1, len(k)) for e in k[i])
+
+
+class Types:
+    """Which arguments are of a type the function is made for: its annotations decide, without one the types the recorded calls gave (and the default's)."""
+
+    def __init__(self, points, load, record):
+        import inspect
+        import typing
+        import reach
+        self.sig, self.hints, self.seen = {}, {}, {}
+        for pt in points:
+            obj = getattr(load(pt["module"]), pt["attr"])
+            for name, _, sig in reach.codes_of(obj):
+                if sig is None:
+                    continue
+                key, ps = (name if isinstance(obj, type) else pt.get("native", pt["attr"])), list(sig.parameters.values())
+                raw = inspect.getattr_static(obj, name, None) if isinstance(obj, type) else obj
+                bound = isinstance(obj, type) and not isinstance(raw, staticmethod)
+                self.sig[key] = sig.replace(parameters=ps[1:] if bound else ps)
+                try:
+                    self.hints[key] = typing.get_type_hints(inspect.unwrap(getattr(raw, "__func__", raw)))
+                except Exception:      # noqa: BLE001  a name in an annotation that does not exist when the program runs
+                    self.hints[key] = {}
+        for ep in record["episodes"]:
+            for op in ep["ops"]:
+                try:
+                    given = self.bound(op, *R.loads(op["a"], {}))
+                except Exception:      # noqa: BLE001
+                    continue
+                for p, v in given:
+                    self.seen.setdefault((op["n"], p), set()).add(kind(v))
+
+    def bound(self, op, args, kw):
+        sig = self.sig.get(op["n"])
+        if sig is None:
+            return [*enumerate(args), *kw.items()]
+        out = []
+        for p, v in sig.bind(*args, **kw).arguments.items():
+            star = sig.parameters[p].kind
+            out += [(p, x) for x in v] if star == 2 else [(p, x) for x in v.values()] if star == 4 else [(p, v)]
+        return out
+
+    def wrong(self, op):
+        """None, or why the call is not one the function is made for."""
+        try:
+            args, kw = R.loads(op["a"], {})
+        except Exception:      # noqa: BLE001
+            return None
+        try:
+            given = self.bound(op, args, kw)
+        except TypeError as e:
+            return f"the call does not fit the signature: {e}"
+        for p, v in given:
+            hint = self.hints.get(op["n"], {}).get(p)
+            if hint is not None:
+                if fits(v, hint) is False:
+                    return f"{p} is annotated {getattr(hint, '__name__', None) if isinstance(hint, type) else hint}, given {type(v).__name__}"
+                continue
+            known = set(self.seen.get((op["n"], p), ()))
+            sig = self.sig.get(op["n"])
+            default = sig.parameters[p].default if sig and p in sig.parameters else None
+            if sig and p in sig.parameters and default is not sig.parameters[p].empty:
+                known.add(kind(default))
+            if known and known != {"NoneType"} and not like(kind(v), known):
+                return f"{p} was never given {type(v).__name__} by the tests"
+        return None
+
+
 def main(spec, rest):
     """rest = [catalog OUT] or [build CASES.json RECORD.json OUT]"""
     import importlib
@@ -108,5 +240,7 @@ def main(spec, rest):
     cases = json.load(open(rest[1], encoding="utf-8"))["cases"]
     data, rejected = build(cases, target, json.load(open(rest[2], encoding="utf-8")), [p.get("native", p["attr"]) for p in spec["points"]])
     data["rejected"] = rejected
+    types = Types(spec["points"], importlib.import_module, json.load(open(rest[2], encoding="utf-8")))
+    data["wrong_type"] = {f"{ep['id']}#{i}": why for ep in data["episodes"] for i, why in enumerate(map(types.wrong, ep["ops"])) if why}
     json.dump(data, open(rest[3], "w", encoding="utf-8"))
     return 0

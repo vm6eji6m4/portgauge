@@ -9,6 +9,10 @@ import time
 from ..core.db import PortGaugeError
 
 
+# one for all models of the process: the cheap and the decision model append to the same file, and on Windows two appends at once can lose a line
+LOG_LOCK = threading.Lock()
+
+
 class FakeModel:
     def __init__(self):
         p = os.environ.get("PG_FAKE_SCRIPT")
@@ -29,7 +33,7 @@ class FakeModel:
             i = self.counts.get((key, role), 0)
             self.counts[(key, role)] = i + 1
             if self.log:
-                with open(self.log, "a", encoding="utf-8") as f:
+                with LOG_LOCK, open(self.log, "a", encoding="utf-8") as f:
                     f.write(json.dumps({"key": key, "round": ctx.get("round"), "role": role, "prompt": prompt,
                                         "target_dir": os.environ.get("CARGO_TARGET_DIR", "")}, ensure_ascii=False) + "\n")
         t0 = time.time()

@@ -494,12 +494,48 @@ def _run_whole(args):
     b = s["borrowed"]
     lines.append(f"built-in features of the source language that the converted code still calls: {b['places']} place(s)" + ("".join(f", {k} x{n}" for k, n in b["names"].items())))
     if att.get("state") == "ran":
-        lines.append(f"differences on new inputs, visible/held-out half: {att['before']} before repair, {att['after']} after")
+        lines.append(f"differences on new inputs of the right type ({att['attack_questions']} asked), visible/held-out half: {att['before']} before repair, {att['after']} after")
+        apart = att.get("differs_on_wrong_types", [])
+        lines.append(f"differences on inputs of a wrong type ({att.get('wrong_type_questions', 0)} asked; listed, not counted): {len(apart)}")
+        lines += [f"  {w['input'][:160]}  ({w['why'][:120]})  original: {str(w['expected'])[:100]}  native: {str(w['got'])[:100]}" for w in apart[:10]]
+        lines += [f"  ... and {len(apart) - 10} more in result.json"] * (len(apart) > 10)
         for w in att.get("error_wording_differs", []):
             lines.append(f"error wording differs (not counted): {w['expected'][:120]} | native: {w['got'][:120]}")
+    for d in [*s["smallest_inputs"], *att.get("smallest_inputs", [])]:
+        lines.append(f"smallest input that differs: {d['input']}  original: {str((d['expected'] or ['?'])[0])[:160]}  native: {str((d['got'] or ['no answer'])[0])[:160]}")
+    n = s["canary"]["not_noticed"]
+    lines.append(f"right answers changed on purpose: {s['canary']['changed']}, " + (f"{n} NOT NOTICED: the comparison itself is broken" if n else "all noticed"))
+    lines += [f"not tested: {x}" for x in s["not_tested"]]
     lines += [f"time ratio native/original: {s['speed_ratio']}", *_part("autoprep").speed_lines(s.get("speed_by_function")), f"recommendation: {rec['advice']} ({rec['why']})", f"files: {work}"]
     _emit(args, res, "\n".join(lines))
     return 0 if s["correct"] else 1
+
+
+def cmd_app(args):
+    """Two whole programs on the same cases (core/app.py)."""
+    from .core import app
+    with open(args.cases, encoding="utf-8") as f:
+        spec = json.load(f)
+    res = app.check(args.original, args.port, spec, args.jobs, say=lambda s: print(s, file=sys.stderr, flush=True))
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(res, f, indent=1)
+    lines = [f"the port {'gives the same answers' if res['matches'] else 'does NOT count as the same'}: {res['compared']} runs compared ({res['cases']} cases, {res['traps']} traps), "
+             f"{len(res['differences'])} differ, {len(res['not_comparable'])} not comparable (the original did not repeat itself)"]
+    lines += [f"  {n} x {k}" for k, n in sorted(res["difference_kinds"].items(), key=lambda x: -x[1])]
+    lines += [f"  e.g. {d['case']}: {json.dumps(d['detail'], ensure_ascii=False)[:400]}" for d in res["differences"][:5]]
+    if res["starts_more_programs"]:
+        lines.append(f"  the port starts more programs than the original in {len(res['starts_more_programs'])} runs, e.g. {res['starts_more_programs'][0]}")
+    if res["stricter"]:
+        lines.append(f"  the port stops where the original goes on, on purpose: {len(res['stricter'])} mistyped command lines, e.g. {res['stricter'][0]}")
+    if res["careless"]:
+        lines.append(f"  the port says ok to {len(res['careless'])} mistyped command lines without doing what the right one does, e.g. {res['careless'][0]}"
+                     + ("" if spec.get("strict_args") else " (counts against it only with \"strict_args\")"))
+    if res["canary_missed"]:
+        lines.append(f"  the comparison itself is broken: {res['canary_missed']} changed answers were not noticed")
+    lines += [f"allowed to differ: {x['text']} ({x['why']})" for x in res["allowed_to_differ"]] + [f"not tested: {x}" for x in res["not_tested"]]
+    _emit(args, res, "\n".join(lines))
+    return 0 if res["matches"] else 1
 
 
 def cmd_live(args):
@@ -746,6 +782,13 @@ def build_parser():
     a.add_argument("--state-mode", choices=("param", "lock"), default="param")
     a.add_argument("--retry-stuck", action="store_true")
     a.set_defaults(fn=cmd_run)
+    a = sp.add_parser("app", help="compare two whole programs on the same cases: exit code, output, error output and files, with traps made from each case")
+    a.add_argument("--original", nargs="+", help="the original command, for example: python tool.py (or 'original' in the cases file)")
+    a.add_argument("--port", nargs="+", help="the command of the port (or 'port' in the cases file)")
+    a.add_argument("--cases", required=True, help="json file, see portgauge/core/app.py")
+    a.add_argument("--out", help="write the whole report here")
+    a.add_argument("--jobs", type=int, default=4)
+    a.set_defaults(fn=cmd_app)
     a = sp.add_parser("speed", help="time the converted unit against the original on the recorded calls (run nothing else meanwhile)")
     a.add_argument("target", nargs="?")
     a.add_argument("--python")

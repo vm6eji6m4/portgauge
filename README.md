@@ -55,6 +55,7 @@ PortGauge 的做法像考試：
 | 叫 AI 再出一批刁鑽的題目，找出差異後修 | 🧪 新功能，包在 `portgauge run` 裡 |
 | 用你平常真正在跑的資料來比對、測速（`record`／`shadow`／`speed --real`） | 🧪 新功能，只支援沒有副作用的函式 |
 | 每個函式各自量快慢，建議哪幾個值得換 | 🧪 新功能 |
+| 整支程式比對：同樣的參數和檔案給原版和改寫版各跑一次，看輸出、結束碼、寫出的檔案一不一樣（`portgauge app`） | 🧪 新功能 |
 | 完全不叫 AI，一句一句查表改寫（`python -m portgauge.adapters.python_src.sentence`） | 🔬 實驗中，目前只會很單純的寫法 |
 
 ### 老實說：目前的成績
@@ -68,6 +69,8 @@ PortGauge 的做法像考試：
 - **不叫 AI、只查表的實驗**：86 條規則，90 個例子（45 個該會的、45 個該拒絕的）全對。但拿三個沒看過的公開模組來考，只有 0%、2%、12% 的句子查得到；遇到不會的，它會留下 `todo!()` 並列出來，不會亂猜。離實用還很遠，放上來是想讓大家看到真實的進度。
 - **自己出的題全過，不代表真的對**：我們用同一套做法寫了一支文件檢查工具，自己做的測試檔全部通過；換成 74 份辦公軟體附的真檔，好檔裡有 47 份被誤判。修好之後，真檔也成了固定的考題。所以請務必拿你真正在用的資料再考一次。
 - **「正確」的標準變嚴了**（12-29）：我們做了一批故意寫錯或作弊的改寫版來考自己，發現舊版有漏洞，例如把原本的 Python 偷叫回來用也會過。現在題目被改過、題數不夠、偷用原版、沒有試過刁鑽題目，都不會說「正確」。舊版說過正確的，請用新版再跑一次。
+- **考官自己也要考**（12-29）：另一個 AI 工作階段做了 5 個改寫版，各藏一個錯，再加 1 個完全正確的。不靠 AI 出題時，第一次 5 個只抓到 2 個。補強出題方式後換 5 個新的再考一次，5 個都抓到，正確的那個沒被誤擋；其中一個只靠一題才抓到，很險。**題數只有 5，不代表什麼錯都抓得到。** 考完之後又修了審查時找到的幾個漏洞，修完沒有再考。
+- **通過時會列出沒測到什麼**：例如某個參數只給過整數、某個函式從沒報過錯。這份清單請一定要看。
 
 所以現在的建議是：**先試，一個函式一個函式量，真的變快才換。**
 
@@ -108,6 +111,7 @@ portgauge run 模組名 --adapter claude        # 用你的測試記下答案、
 portgauge record -- python app.py           # 選用：記下你平常真正傳進去的參數（只留在本機）
 portgauge speed 模組名 --real                # 用這些真實參數，每個函式各量快慢
 portgauge shadow -- python app.py           # 照常跑原本的 Python，旁邊同時比 Rust 版答案一不一樣
+portgauge app --original python tool.py --port tool.exe --cases cases.json   # 整支程式比對，題目檔格式看 portgauge/core/app.py
 ```
 
 目標也可以寫成 `模組名:類別名`；專案用自己的虛擬環境時加 `--python <那個 python>`。`record` 和 `shadow` 只支援沒有副作用的函式，每個行程最多記前 20000 次呼叫。
@@ -206,6 +210,7 @@ Your Python code
 | A second round of tricky inputs written by the model, then repair | 🧪 New; part of `portgauge run` |
 | Comparing and timing on the data you really run (`record` / `shadow` / `speed --real`) | 🧪 New; functions without side effects only |
 | Timing each function and saying which are worth switching on | 🧪 New |
+| Comparing whole programs: same arguments and files for both, then output, exit code and written files must match (`portgauge app`) | 🧪 New |
 | Rewriting statement by statement from a table, with no AI at all (`python -m portgauge.adapters.python_src.sentence`) | 🔬 Experiment; only very simple code so far |
 
 ### Results so far, honestly
@@ -219,6 +224,8 @@ Your Python code
 - **The no-AI, table-only experiment:** 86 rules, and all 90 examples (45 it should convert, 45 it should refuse) come out right. On three public modules it had never seen, the table covered only 0%, 2% and 12% of the statements. What it cannot convert stays a `todo!()` and is listed; it does not guess. This is far from practical, and is here so you can see where it really stands.
 - **Passing your own tests is not enough:** we wrote a document checker the same way, and it passed every test file we had made. Then we tried 74 real files that ship with an office suite, and 47 good ones were misjudged. After the fix, those real files became part of the tests. So please check again with the data you really use.
 - **"Correct" is now harder to get** (Dec 29): we tested PortGauge itself with conversions that were wrong or cheating on purpose, and the old version let some through, for example one that quietly called the original Python. Now a build is not called correct when the questions were changed or are missing, when it uses the original, or when no hard inputs were tried. If an older version said "correct", please run it again.
+- **The examiner gets examined too** (Dec 29): a separate AI session made 5 conversions with one hidden mistake each, plus 1 that was right. With questions made without a model, the first exam caught only 2 of 5. After we improved how questions are made, a new set of 5 was caught in full and the right one was not rejected; one of the five was caught by a single question, so it was close. **Five is a small number; this does not mean every mistake is caught.** The gaps found in the review were fixed afterwards, and the exam was not repeated.
+- **A pass now says what was not tested:** for example, that a parameter was only ever an integer, or that no question made a function raise an error. Please read that list.
 
 So for now: **try it, measure function by function, and switch only what is really faster.**
 
@@ -259,6 +266,7 @@ portgauge run mymodule --adapter claude     # record from your tests, convert, t
 portgauge record -- python app.py           # optional: keep the arguments you really pass (stays on your machine)
 portgauge speed mymodule --real             # time each function on those real calls
 portgauge shadow -- python app.py           # the original answers; the Rust build is compared alongside
+portgauge app --original python tool.py --port tool.exe --cases cases.json   # compares whole programs; the case file is described in portgauge/core/app.py
 ```
 
 The target can also be `module:ClassName`; add `--python <interpreter>` if the project has its own environment. `record` and `shadow` are for functions without side effects and keep at most the first 20000 calls of each process.

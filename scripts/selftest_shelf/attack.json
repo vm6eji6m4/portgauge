@@ -1,0 +1,328 @@
+{
+"cases": [
+{
+"steps": [
+{
+"call": "page",
+"args": "(-7, 3)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "page",
+"args": "(7, -3)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "page",
+"args": "(0, 0)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(0.5,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(2.5,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(-0.5,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(-1.5,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(-0.0,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(1.7976931348623157e+308,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(float('nan'),)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(float('inf'),)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "whole",
+"args": "(float('-inf'),)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('', -170141183460469231731687303715884105728)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('caf\\u00e9', 3)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('\\U0001f389\\U0001f38a\\U0001f388', 2)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('a', 0)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('hello', -1)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "('', 0)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\U00010570', '\\U00010597')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u039f\\u03a3', '\\u03bf\\u03c2')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u039f\\u03a3', '\\u03bf\\u03c3')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u0130', 'i\\u0307')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u1e9e', '\\u00df')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u00df', 'ss')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "same",
+"args": "('\\u212a', 'k')"
+}
+]
+},
+{
+"steps": [
+{
+"call": "count",
+"args": "(['c', 'a', 'b', 'a', 'c'],)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "count",
+"args": "(['', '', '\\u00e9', '\\u00e9', '\\U0001f600'],)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "fee",
+"args": "(-1,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "fee",
+"args": "(4095,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "fee",
+"args": "(4096,)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "total",
+"args": "([170141183460469231731687303715884105727, 1, -1],)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "total",
+"args": "([9223372036854775807, 1],)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "total",
+"args": "((1, 2, 3),)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "total",
+"args": "([],)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "checksum",
+"args": "('',)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "checksum",
+"args": "('caf\\u00e9\\U0001f600\\x00\\U0010ffff',)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "drop_low",
+"args": "([5, 1, 9, 2], 5)"
+}
+]
+},
+{
+"steps": [
+{
+"call": "short",
+"args": "(rec(1), 5)"
+},
+{
+"call": "same",
+"args": "(rec(4), rec(5))"
+},
+{
+"call": "count",
+"args": "(rec(9),)"
+},
+{
+"call": "total",
+"args": "(rec(14),)"
+},
+{
+"call": "checksum",
+"args": "(rec(16),)"
+},
+{
+"call": "drop_low",
+"args": "([5, 1, 9, 2], 3)"
+}
+]
+}
+]
+}

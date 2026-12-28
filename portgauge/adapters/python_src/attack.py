@@ -20,7 +20,8 @@ Rules:
 - For a class, each case starts with an "__init__" step, then method or property names called on that object. For functions, each step's "call" is one of: {names}.
 - "args" is Python source of a tuple and "kwargs" of a dict, using only literals, StringIO(..), BytesIO(..), bytearray(..), set(..), frozenset(..), float(..),
   object(), and rec(i). Nothing else is evaluated. rec(i) is the i-th value recorded while the original tests ran (list below).
-- At most 120 cases, at most 12 steps each. Cover edge cases: empty, non-ASCII, huge numbers, negative, wrong types, repeated calls, error paths.
+- At most 120 cases, at most 12 steps each. Cover edge cases: empty, non-ASCII, huge numbers, negative, repeated calls, error paths.
+- Only inputs of a type the code is made for (its annotations, or what the recorded values show) can prove the Rust wrong. Others are listed apart: at most 10 cases.
 
 Recorded values:
 {catalog}
@@ -98,7 +99,7 @@ def attack(python, workdir, lib_rs, native_dir, outdir, ask, focus=()):
     _helper(python, unit, A._spec(outdir, "orig", unit), ["build", outdir / "cases.json", workdir / "record.json", qfile])
     q = json.loads(qfile.read_text(encoding="utf-8"))
     stable, got, diffs = run_questions(python, unit, native_dir, qfile, outdir)
-    res.update(state="ran", cases=len(cases), built=len(q["episodes"]), rejected=len(q["rejected"]), questions=len(stable), differences=diffs, stable=stable,
+    res.update(state="ran", cases=len(cases), built=len(q["episodes"]), rejected=len(q["rejected"]), questions=len(stable), differences=diffs, stable=stable, wrong_type=q["wrong_type"],
                examples={k: {"expected": stable[k], "got": (got or {}).get(k)} for k in diffs[:8]})
     if focus:
         res["planted"] = plants_caught(python, unit, native_dir, qfile, outdir, focus)

@@ -257,6 +257,13 @@ def main():
     if mode == "cases":
         import cases
         raise SystemExit(cases.main(spec, rest))
+    if mode in ("edges", "reach"):
+        inside = importlib.import_module(mode)
+
+        def resolve(name=None):
+            pt = next((p for p in spec["points"] if p.get("native") == name), spec["points"][0])
+            return getattr(importlib.import_module(pt["module"]), pt["attr"])
+        raise SystemExit(inside.main(spec, rest, resolve))
     if mode == "record":
         raise SystemExit(do_record(spec, rest))
     if mode == "replay":

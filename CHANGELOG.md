@@ -8,6 +8,15 @@
 - Changed: no question at all never passes. The right answers are taken off the disk while converted code runs.
 - New: a build that calls the original function, a copy of it, or another program is not counted as correct. Python built-ins it still
   calls are listed. Not seen: Python code on threads started from Rust or with `_thread`.
+- New: questions are also made without a model: edge values, small changes to recorded inputs, keywords and defaults, rare characters. In an exam
+  with 5 planted mistakes the first version caught 2; the improved one caught 5 of 5 new ones and did not reject the right build (5 is a small
+  number). Gaps found in the review were fixed after the exam; the exam was not repeated.
+- New: inputs of a type the function was not made for are reported on their own and do not count for or against the build.
+- New: every scoring also changes each right answer and checks that the comparison notices. If one goes unnoticed, nothing passes.
+- New: a pass lists what was not tested; a difference comes with the smallest input found that still shows it.
+- New: `portgauge app` compares two whole programs (arguments, input, files, exit code). It adds broken files and mistyped command lines by
+  itself, and lists runs that say "ok" without having done what was asked.
+- New: `scripts/selftest_judge.py`, 24 right, wrong and cheating builds that the judge has to tell apart.
 - If an earlier version called your conversion correct, run it again.
 
 ## 2026-12-28

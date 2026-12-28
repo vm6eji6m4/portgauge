@@ -8,6 +8,7 @@ Only outermost calls are recorded (a method called by another method of the unit
 on a fresh object table; instances are referred to by number (pickle persistent ids), so an argument that is another instance of the unit works.
 Not comparable, and counted instead of hidden: arguments that cannot be pickled, calls on an instance not created inside the same test, call caps.
 Boundary variants are added from the recorded calls: each simple argument replaced by values from a fixed table for its type."""
+import hashlib
 import io
 import json
 import pickle
@@ -29,11 +30,16 @@ KEEP_DUNDER = ("__init__", "__getitem__", "__setitem__", "__delitem__", "__conta
 _ADDR = re.compile(r" at 0x[0-9a-fA-F]+")
 
 
+def cut(text, n):
+    """The first n characters; when there are more, also the length and a hash of all of it, so that a difference further on is still a difference."""
+    return text if len(text) <= n else f"{text[:n]}...[{len(text)} {hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}]"
+
+
 def show(v, ids=None, cls=None):
     if cls is not None and type(v) is cls and ids is not None and id(v) in ids:
         return f"inst#{ids[id(v)]}"
     try:
-        return type(v).__name__ + ":" + _ADDR.sub(" at 0x?", repr(v))[:200]
+        return type(v).__name__ + ":" + cut(_ADDR.sub(" at 0x?", repr(v)), 200)
     except Exception as e:      # noqa: BLE001
         return type(v).__name__ + ":repr-raises " + type(e).__name__
 
@@ -180,7 +186,7 @@ class Recorder:
 
 
 def outcome(res, exc, args, kwargs, obj, kind, ids, cls):
-    r = ("raises " + type(exc).__name__ + ": " + str(exc)[:150]) if exc is not None else show(res, ids, cls)
+    r = ("raises " + type(exc).__name__ + ": " + cut(str(exc), 150)) if exc is not None else show(res, ids, cls)
     after = [show(a, ids, cls) for a in args] + [k + "=" + show(v, ids, cls) for k, v in sorted(kwargs.items())]
     state = snap(obj, ids, cls) if obj is not None and kind in ("call", "set", "init") else None
     return [r, after, state]

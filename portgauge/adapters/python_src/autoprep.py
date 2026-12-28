@@ -19,11 +19,14 @@ from pathlib import Path
 
 from ... import limits as L
 from ...core.db import PortGaugeError
+from . import explain as X
 from .vault import Vault, seal_of
 
 HERE = Path(__file__).resolve().parent
 LAUNCH = HERE / "launch.py"
-MIN_QUESTIONS = 50
+MIN_QUESTIONS = 50      # recorded calls and their variants; the made-up edge questions do not count towards it
+EDGE_LIMIT_S = 5        # one edge question on the original
+EDGE_DROPS = 8          # questions of one function on which the original does not come back, before its other edge questions are given up
 SKIP_DIRS = {"tests", "test", "docs", "doc", "benchmark", "benchmarks", "fuzzer", "examples", "example", "scripts", "build", "dist", ".git", ".tox", "node_modules",
              "__pycache__", "changelog.d", "venv", ".venv"}
 SRC_CAP = 160000
@@ -348,6 +351,39 @@ def _why_not_running(r, pkg, what):
     return what + " (" + r.status + "): " + ("; ".join(bits) or ((r.stderr or "") + (r.stdout or ""))[-300:].strip()), {"missing_third_party": third, "missing_own_files": own}
 
 
+def edge_questions(python, unit, spec, workdir, rec):
+    """The variants of recorded calls and the questions from types and constants (edges.py), without those the original does not survive.
+    -> (episodes, dropped, not tried, names of recorded functions for which no question was made)"""
+    src, eps, log = workdir / "edge_source.txt", workdir / "edges.json", workdir / "edges.log"
+    src.write_text(unit["source"], encoding="utf-8")
+    for f in (eps, log):
+        f.exists() and f.unlink()
+    r = _run(python, [str(spec), "edges", "make", str(rec), str(src), str(eps)], unit["root"], 300)
+    if not eps.exists():
+        raise PortGaugeError(f"making the edge questions failed ({r.status}): {r.stderr[-600:]}")
+    old = json.loads(rec.read_text(encoding="utf-8"))["variants"]      # the variants of recorded calls are values nobody tried on the original either
+    new = json.loads(eps.read_text(encoding="utf-8"))
+    without = sorted({o["n"] for e in json.loads(rec.read_text(encoding="utf-8"))["episodes"] for o in e["ops"]} - {e["ops"][-1]["n"] for e in new})
+    left, kept, slow, stops = old + new, [], 0, {}
+    total = len(left)
+    while left:
+        eps.write_text(json.dumps(left), encoding="utf-8")
+        log.exists() and log.unlink()
+        _run(python, [str(spec), "edges", "safe", str(eps), str(EDGE_LIMIT_S), str(log)], unit["root"], 900)
+        words = [x.split() for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        if not words:
+            raise PortGaugeError("the edge questions could not be tried on the original")
+        kept += [left[i] for i, w in enumerate(words) if w[1:] == ["ok"]]
+        slow += sum(w[1:] != ["ok"] for w in words)
+        ended_in = left[len(words) - 1]["ops"][-1]["n"] if len(words[-1]) == 1 else None      # it did not come back from this one
+        left = left[len(words):]
+        if ended_in is not None:
+            stops[ended_in] = stops.get(ended_in, 0) + 1
+            if stops[ended_in] >= EDGE_DROPS:
+                left = [e for e in left if e["ops"][-1]["n"] != ended_in]
+    return kept, slow, total - len(kept) - slow, without
+
+
 def prepare_safe(root, target, workdir, python, tests=None):
     """The user-facing entry: never raises. Any internal error becomes verdict "error" with a one-line cause; the traceback goes to <workdir>/error.log."""
     try:
@@ -385,6 +421,10 @@ def prepare(root, target, workdir, python, tests=None):
         why, extra = _why_not_running(rr, pkg, "recording the unit's calls failed")
         return _refuse(workdir, why, **extra)
     data = json.loads(rec.read_text(encoding="utf-8"))
+    extra, dropped, untried, without = edge_questions(python, unit, orig, workdir, rec)
+    data["variants"] = extra
+    made = sum(e["id"].startswith("edge/") for e in extra)
+    rec.write_text(json.dumps(data), encoding="utf-8")
     # tests that reach the unit: the recorded episodes name them; the others cannot tell a good conversion from a bad one and are not scored
     def junit_id(nodeid):
         parts = nodeid.split("::")
@@ -407,7 +447,8 @@ def prepare(root, target, workdir, python, tests=None):
     skipped = sorted(k for k in b1 if b1[k][0].startswith("skipped"))
     bad = set(flaky_q) | set(mismatch) | set(skipped)
     good = {k: v for k, v in b1.items() if k not in bad}
-    stats = {"ops_recorded": data["ops"], "episodes": len(data["episodes"]), "variants": len(data["variants"]),
+    stats = {"ops_recorded": data["ops"], "episodes": len(data["episodes"]), "variants": len(extra) - made,
+             "edge_questions": {"asked": made, "dropped_on_original": dropped, "not_tried": untried, "none_for": without},
              "not_comparable": {**data["skipped"], "nondeterministic_on_replay": len(flaky_q), "differs_from_recording": len(mismatch), "skipped_on_replay": len(skipped)},
              "calls_by_name": {k: {"calls": v[0], "seconds": v[1]} for k, v in data["stats"].items()}}
     frozen = {"target": target, "tests": {k: {"half": half(k), "outcome": v} for k, v in sorted(tests.items())}, "flaky_tests": flaky_t, "tests_not_reaching_unit": len(untouched),
@@ -419,8 +460,9 @@ def prepare(root, target, workdir, python, tests=None):
                "seal": seal_of(workdir)}
     third, own, other = diagnose((r1.stdout or "") + (r1.stderr or "") + (rr.stdout or "") + (rr.stderr or ""), pkg)
     verdict.update(missing_third_party=third, missing_own_files=own)
-    if len(good) < MIN_QUESTIONS:
-        why = f"evidence insufficient, kept in Python: {len(good)} comparable questions (needs at least {MIN_QUESTIONS})"
+    solid = sum(1 for k in good if not k.startswith("edge/"))
+    if solid < MIN_QUESTIONS:
+        why = f"evidence insufficient, kept in Python: {solid} comparable questions (needs at least {MIN_QUESTIONS})"
         n_err = sum(1 for v in t1.values() if v[0] == "error")
         if len(tests) == 0 or n_err:
             why += f"; {n_err} test(s) of {len(t1)} could not run"
@@ -456,23 +498,28 @@ def cheating(count_files, runs, allowed):
     return why
 
 
-def score(python, workdir, native_dir, plants=True, attack_questions=0):
+def score(python, workdir, native_dir, plants=True, attack_questions=0, more_questions=()):
     """Both halves of tests and questions against the frozen baseline, planted errors, speed (replay of the recorded workload, no wrappers).
-    "matches": everything asked came out equal. "correct" also needs attack_questions > 0: inputs that somebody chose to tell the two apart."""
+    "matches": everything asked came out equal. "correct" also needs attack_questions > 0: inputs that somebody chose to tell the two apart.
+    more_questions: files with further questions already asked; they only count for "not_tested", what a pass says nothing about."""
     with Vault.of(workdir) as vault:
         res = _score(python, Path(workdir), native_dir, plants, vault)
+        if res["matches"]:
+            res["reached"] = X.reached(python, workdir, vault.data["unit.json"], [Path(workdir) / "record.json", *more_questions])
         res["cheating"] += vault.check()
+        res["frozen_out"] = {k: vault.data["frozen.json"].get(k) for k in ("edge_questions", "not_comparable", "flaky_tests")}
     settle(res, attack_questions)
     return res
 
 
-def settle(res, attack_questions, more=()):
+def settle(res, attack_questions, more=(), wording=0):
     """The verdict and the advice, from what was measured. more = further reasons against it."""
     res["cheating"] = list(dict.fromkeys([*res["cheating"], *more]))
     res["attack_questions"] = attack_questions
     res["matches"] = bool(res["matches"] and not res["cheating"])
     res["correct"] = bool(res["matches"] and attack_questions > 0)
     res["verdict"] = "correct" if res["correct"] else "first-match-only" if res["matches"] else "not-correct"
+    res["not_tested"] = X.not_tested(res["frozen_out"], res["reached"], attack_questions > 0, wording) if res["matches"] else []
     res["recommendation"] = recommend(res)
 
 
@@ -485,11 +532,15 @@ def _score(python, workdir, native_dir, plants, vault):
     tests, _ = tests_outcomes(python, unit, _spec(workdir, "n_t", unit, native_dir, count_out=ct), workdir, "n")
     got, rr = replay_outcomes(python, unit, _spec(workdir, "n_q", unit, native_dir, count_out=cq), workdir, "n", rec)
     res = {"tests": {}, "questions": {}, "cheating": cheating((ct, cq), [rr], fz.get("replay_processes"))}
+    want_t, got_t = {k: v["outcome"] for k, v in fz["tests"].items()}, {k: v[0] for k, v in tests.items()}
+    same = lambda want, have: X.differing(want, have, want)      # noqa: E731
+    marks = X.canary(base, got, same, X.wrong_answer), X.canary(want_t, got_t, same, lambda v: "not " + v)
+    res["canary"] = {k: sum(m[k] for m in marks) for k in marks[0]}
     for h in "AB":
         ids = [k for k, v in fz["tests"].items() if v["half"] == h]
-        res["tests"][h] = [len(ids) - sum(1 for k in ids if tests.get(k, ["missing"])[0] != fz["tests"][k]["outcome"]), len(ids)]
+        res["tests"][h] = [len(ids) - len(X.differing(want_t, got_t, ids)), len(ids)]
         ids = [k for k, v in fz["questions"].items() if v["half"] == h]
-        res["questions"][h] = [len(ids) - sum(1 for k in ids if got is None or got.get(k) != base[k]), len(ids)]
+        res["questions"][h] = [len(ids) - len(X.differing(base, got, ids)), len(ids)]
     called, returns_value, shell, problems = set(), set(), set(), []
     for c in (ct, cq):
         if c.exists():
@@ -520,7 +571,9 @@ def _score(python, workdir, native_dir, plants, vault):
                python_shell_methods=sorted(shell), uncountable=problems, speed=speed, speed_ratio=ratio, speed_flag=bool(ratio is not None and ratio <= SPEED_FLAG))
     asked = sum(n for _, n in res["questions"].values())
     res["matches"] = bool(all(a == b for a, b in list(res["tests"].values()) + list(res["questions"].values())) and tests and got is not None
-                          and asked and asked == len(base) and not invalid and not missed)
+                          and asked and asked == len(base) and not invalid and not missed and res["canary"]["changed"] and not res["canary"]["not_noticed"])
+    wrong = X.differing(base, got, [k for k in fz["questions"]])
+    res["smallest_inputs"] = X.shrink(python, workdir, unit, native_dir, rec, wrong) if wrong and got is not None else []
     return res
 
 

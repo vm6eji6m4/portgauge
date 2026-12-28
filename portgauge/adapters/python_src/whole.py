@@ -13,6 +13,7 @@ from pathlib import Path
 from ... import limits as L
 from . import attack as K
 from . import autoprep as A
+from . import explain as X
 
 CARGO = ('[package]\nname = "pg_native"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\nname = "pg_native"\ncrate-type = ["cdylib"]\n\n[dependencies]\n'
          'pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }\n\n[profile.release]\nopt-level = 3\noverflow-checks = false\n')
@@ -122,7 +123,7 @@ class _Folder:
         self.unit, self.frozen, self.base = (A.Vault.of(workdir).data[n] for n in ("unit.json", "frozen.json", "baseline.json"))
 
     def check_a(self, native, rd, code, extra=None):
-        """Half A of the tests and questions, plus half A of the attack questions `extra` = (qfile, stable answers). -> (number of differences, feedback)."""
+        """Half A of the tests and questions, plus half A of the attack questions `extra` = (qfile, stable answers, wrong types). -> (number of differences, feedback)."""
         ct, cq = rd / "counts_t.json", rd / "counts_q.json"
         for f in (ct, cq):
             f.exists() and f.unlink()
@@ -132,10 +133,12 @@ class _Folder:
         bad_q = [k for k, v in self.frozen["questions"].items() if v["half"] == "A" and (got or {}).get(k) != self.base[k]]
         pairs = [(k, self.base[k], (got or {}).get(k)) for k in bad_q]
         if extra:
-            qfile, stable = extra
+            qfile, stable, wrong_type = extra
             xgot, _ = A.replay_outcomes(self.python, self.unit, A._spec(rd, "x", self.unit, native, plain=True), rd, "x", qfile, timeout=300)
             inputs = _inputs(qfile)
-            pairs += [(f"{k} {inputs.get(k, '')}", v, (xgot or {}).get(k)) for k, v in stable.items() if A.half(k) == "A" and (xgot or {}).get(k) != v]
+            bad = [k for k, v in stable.items() if (xgot or {}).get(k) != v]
+            leave = excused(bad, wrong_type, stable, xgot)
+            pairs += [(f"{k} {inputs.get(k, '')}", stable[k], (xgot or {}).get(k)) for k in bad if A.half(k) == "A" and k not in leave]
         out = [f"Original tests (visible half): {len(bad_t)} differ."] + [f"  - {k}: {tests.get(k, ['missing', ''])[:2]}" for k in bad_t[:FEEDBACK_TESTS]]
         out += [f"Comparison inputs (visible half): {len(pairs)} differ (id, expected, got):"]
         out += [f"  - {k}\n      expected: {json.dumps(e)[:400]}\n      got:      {json.dumps(g)[:400]}" for k, e, g in pairs[:FEEDBACK_DIFFS]]
@@ -196,6 +199,22 @@ def judge(stable, got):
     return [k for k in bad if k not in worded], worded
 
 
+def excused(ids, wrong_type, stable, got):
+    """Of the ids that differ, {id: why} for those that say nothing about the inputs the code is made for: the call itself is of a wrong type, or an earlier
+    call on the same object was and left something behind (the original took it, or the two already differed there). A plain function has no object
+    (state None): there only the wrong call itself is excused."""
+    out, differ = {}, set(ids)
+    for k in ids:
+        ep, _, n = k.rpartition("#")
+        for i in range(int(n), -1, -1):
+            q = f"{ep}#{i}"
+            why = wrong_type.get(q)
+            if why and (q == k or (stable.get(q) or [0, 0, None])[2] is not None) and (q == k or q in differ or not str(stable.get(q, ["raises"])[0]).startswith("raises")):
+                out[k] = why if q == k else f"after a call in which {why}"
+                break
+    return out
+
+
 def _inputs(qfile):
     """question id -> the call and its arguments, as text for the feedback (the model has to know what was asked)."""
     import base64
@@ -215,14 +234,14 @@ def _inputs(qfile):
 
 
 def attack_questions(work, code, native, ask, outdir):
-    """One attack call on a draft. -> (qfile, stable answers of the original, ids that differ) or None when the model gave nothing usable."""
+    """One attack call on a draft. -> (qfile, stable answers of the original, {id: why its input is of a wrong type}) or None when the model gave nothing usable."""
     lib = outdir / "lib.rs"
     outdir.mkdir(parents=True, exist_ok=True)
     lib.write_text(code, encoding="utf-8")
     res = K.attack(work.python, work.wd, lib, native, outdir, lambda d: ask(d, (d / "TASK.md").read_text(encoding="utf-8")))
     if res["state"] != "ran":
         return None
-    return outdir / "questions.json", res["stable"], res["differences"]
+    return outdir / "questions.json", res["stable"], res["wrong_type"]
 
 
 def repair(workdir, code, ask, python, maturin, outdir, rounds=4, qfile=None, stable=None):
@@ -243,18 +262,23 @@ def _repair(workdir, code, ask, python, maturin, outdir, rounds, qfile, stable):
         got = attack_questions(work, code, nd, ask, outdir / "attack")
         if got is None:
             return {"state": "attack-gave-nothing"}
-        qfile, stable, _ = got
+        qfile, stable, wrong_type = got
+    else:
+        wrong_type = json.loads(Path(qfile).read_text(encoding="utf-8")).get("wrong_type", {})
 
     def diffs(native, tag):
         d = outdir / tag
         d.mkdir(exist_ok=True)
         x, r = A.replay_outcomes(python, work.unit, A._spec(d, "x", work.unit, native, plain=True), d, "x", qfile, timeout=300)
-        return judge(stable, x) + (x, r)
+        bad, worded = judge(stable, x)
+        apart = excused(bad, wrong_type, stable, x)
+        return [k for k in bad if k not in apart], worded, x, r, apart
 
     before = diffs(nd, "before")[0]
-    res = {"state": "ran", "attack_questions": len(stable), "before": {h: sum(A.half(k) == h for k in before) for h in "AB"}}
-    best, history = work.rounds(ask, outdir, rounds, code=code, extra=(qfile, stable))
-    after, worded, got, plain = diffs(best["native"], "after")      # half B is looked at here for the first time since `before`, and never fed back
+    right = [k for k in stable if k not in wrong_type]
+    res = {"state": "ran", "attack_questions": len(right), "wrong_type_questions": len(stable) - len(right), "before": {h: sum(A.half(k) == h for k in before) for h in "AB"}}
+    best, history = work.rounds(ask, outdir, rounds, code=code, extra=(qfile, stable, wrong_type))
+    after, worded, got, plain, apart = diffs(best["native"], "after")      # half B is looked at here for the first time since `before`, and never fed back
     # once more with the watch on: the inputs that aim at a difference are where a draft would fall back on the original
     d, seen = outdir / "after", outdir / "after" / "counts_x.json"
     seen.exists() and seen.unlink()
@@ -262,6 +286,14 @@ def _repair(workdir, code, ask, python, maturin, outdir, rounds, qfile, stable):
     res["cheating"] = A.cheating((seen,), (plain, r), work.frozen.get("replay_processes"))
     if not seen.exists():
         res["cheating"].append("the watched run of the attack inputs gave no result")
+    if after:
+        res["smallest_inputs"] = X.shrink(python, outdir, work.unit, best["native"], qfile, after)
+    res["canary"] = X.canary(stable, got, lambda want, have: judge(want, have)[0], X.wrong_answer)
+    if res["canary"]["not_noticed"]:
+        res["cheating"].append(f"the comparison did not notice {res['canary']['not_noticed']} answers that were changed on purpose")
+    res["questions_file"] = str(qfile)
+    said = _inputs(qfile)
+    res["differs_on_wrong_types"] = [{"id": k, "why": why, "input": said.get(k, ""), "expected": stable[k][0], "got": ((got or {}).get(k) or ["no answer"])[0]} for k, why in apart.items()]
     res["error_wording_differs"] = [{"id": k, "expected": stable[k][0], "got": got[k][0]} for k in worded]
     res.update(rounds=history, after={h: sum(A.half(k) == h for k in after) for h in "AB"}, A_differences_left=best["n"], native=str(best["native"]))
     (outdir / "lib.rs").write_text(best["code"], encoding="utf-8")
@@ -296,19 +328,20 @@ def _convert(workdir, v, vault, ask, python, maturin, rounds, attack, force, say
     if attack:
         say("looking for inputs on which the two differ")
         rep = repair(workdir, best["code"], ask, python, maturin, workdir / "repair", rounds)
-        res["attack"] = {k: rep[k] for k in ("state", "attack_questions", "before", "after", "rounds", "error_wording_differs", "cheating") if k in rep}
+        res["attack"] = {k: rep[k] for k in ("state", "attack_questions", "wrong_type_questions", "differs_on_wrong_types", "before", "after", "rounds", "error_wording_differs", "cheating", "canary", "smallest_inputs", "questions_file") if k in rep}
         if rep["state"] == "ran":
             best = {"code": (workdir / "repair" / "lib.rs").read_text(encoding="utf-8"), "native": Path(rep["native"])}
     say("final scoring: both halves, planted errors, speed")
-    score = A.score(python, workdir, best["native"])
-    score["speed_by_function"] = A.speed_by_function(python, workdir, best["native"])
     att = res.get("attack", {})
+    score = A.score(python, workdir, best["native"], more_questions=[att["questions_file"]] if att.get("questions_file") else [])
+    score["speed_by_function"] = A.speed_by_function(python, workdir, best["native"])
     score["borrowed"] = borrowed(best["code"])
     counts = [workdir / "counts_t.json", workdir / "counts_q.json"]
     score["not_native"] = not_native(work.unit, best["code"], workdir / "record.json", counts)
     if any(att.get("after", {}).values()) or score["not_native"]:
         score["matches"] = False
-    A.settle(score, att.get("attack_questions", 0) if att.get("state") == "ran" else 0, [*att.get("cheating", []), *vault.check()])
+    A.settle(score, att.get("attack_questions", 0) if att.get("state") == "ran" else 0, [*att.get("cheating", []), *vault.check()],
+             len(att.get("error_wording_differs", [])))
     res.update(score=score, recommendation=A.recommend(score, force), native=str(best["native"]))
     out = workdir / "native_final"
     shutil.rmtree(out, ignore_errors=True)

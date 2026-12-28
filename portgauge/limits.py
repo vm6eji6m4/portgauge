@@ -131,11 +131,11 @@ if os.name == "nt":
     CREATE_SUSPENDED = 0x4
 
 
-def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
+def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res, stdin=None):
     limit = mem_mb * 1024 * 1024
     job = _make_job(limit)
     t0 = time.time()
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
                          creationflags=CREATE_SUSPENDED)      # it runs only once it is in the job: a child it starts at once cannot stay outside
     try:
         if not _k.AssignProcessToJobObject(job, int(p._handle)):
@@ -147,7 +147,8 @@ def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
         out = err = None
         while True:
             try:
-                out, err = p.communicate(timeout=POLL_S)
+                todo, stdin = stdin, None                  # the input is handed over once; later rounds only wait
+                out, err = p.communicate(todo, timeout=POLL_S)
                 break
             except subprocess.TimeoutExpired:
                 pass
@@ -178,16 +179,16 @@ def _run_windows(cmd, cwd, env, timeout_s, mem_mb, res):
     return out, err
 
 
-def _run_posix(cmd, cwd, env, timeout_s, mem_mb, res):                      # pragma: no cover  (contract only; the Windows run is the tested one)
+def _run_posix(cmd, cwd, env, timeout_s, mem_mb, res, stdin=None):                      # pragma: no cover  (contract only; the Windows run is the tested one)
     import resource
     import signal
 
     def pre():
         os.setsid()
         resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 1048576, mem_mb * 1048576))
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, preexec_fn=pre)
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE, preexec_fn=pre)
     try:
-        out, err = p.communicate(timeout=timeout_s)
+        out, err = p.communicate(stdin, timeout=timeout_s)
         if b"MemoryError" in err:
             res.status = "memory"
     except subprocess.TimeoutExpired:
@@ -204,15 +205,18 @@ def _run_posix(cmd, cwd, env, timeout_s, mem_mb, res):                      # pr
     return out, err
 
 
-def run_limited(cmd, cwd=None, env=None, timeout_s=DEFAULT_TIMEOUT_S, mem_mb=DEFAULT_MEM_MB):
+def run_limited(cmd, cwd=None, env=None, timeout_s=DEFAULT_TIMEOUT_S, mem_mb=DEFAULT_MEM_MB, stdin=None, raw=False):
+    """stdin: bytes for the program's input (None: no input). raw: stdout and stderr stay bytes."""
     res = Limited()
     t0 = time.time()
-    out, err = (_run_windows if os.name == "nt" else _run_posix)(cmd, cwd, env, timeout_s, mem_mb, res)
+    out, err = (_run_windows if os.name == "nt" else _run_posix)(cmd, cwd, env, timeout_s, mem_mb, res, stdin)
     res.seconds = round(time.time() - t0, 2)
     res.stdout = (out or b"").decode("utf-8", errors="replace")
     res.stderr = (err or b"").decode("utf-8", errors="replace")
     if res.status == "ok" and "MemoryError" in res.stderr and res.returncode not in (0, None):
         res.status = "memory"                           # the child reported the failed allocation itself
+    if raw:
+        res.stdout, res.stderr = out or b"", err or b""
     return res
 
 

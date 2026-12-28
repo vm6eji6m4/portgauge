@@ -173,6 +173,34 @@ class HonestScore(unittest.TestCase):
         self.assertEqual((r["matches"], r["correct"], r["verdict"]), (True, False, "first-match-only"))
         self.assertEqual(A.recommend(r, force=True)["advice"], "keep-python", "force does not put an unproven build into use")
 
+    def test_a_pass_says_what_was_not_tested(self):
+        r = self.score(HONEST)
+        self.assertIn("share: k is only ever int", r["not_tested"])
+        self.assertTrue(any("several threads" in x for x in r["not_tested"]))
+        self.assertFalse(any("chosen to tell" in x for x in r["not_tested"]))
+        self.assertIn("no inputs were chosen to tell the two apart", self.score(HONEST, attack_questions=0)["not_tested"])
+
+    def test_changed_answers_are_noticed_every_time_and_a_blind_comparison_never_passes(self):
+        r = self.score(HONEST)
+        self.assertGreater(r["canary"]["changed"], 100)
+        self.assertEqual(r["canary"]["not_noticed"], 0)
+        real, seen = A.X.differing, []
+        for blind in (lambda e, g, ids: [], lambda e, g, ids: [k for k in real(e, g, ids) if k != sorted(e)[0]], lambda e, g, ids: list(ids)):
+            A.X.differing = blind
+            try:
+                r = self.score(HONEST)
+            finally:
+                A.X.differing = real
+            seen.append(r["matches"])
+        self.assertEqual(seen, [False] * 3)
+
+    def test_a_difference_comes_with_its_smallest_input(self):
+        r = self.score(HONEST.replace("def share(n, k):", "def share(n, k):\n    if n > 1000 and k > 2:\n        return -1", 1))
+        self.assertFalse(r["matches"])
+        self.assertEqual(r["not_tested"], [])
+        d = next(x for x in r["smallest_inputs"] if x["input"].startswith("share("))
+        self.assertEqual((d["input"], d["got"][0]), ("share(1001, 3)", "int:-1"))
+
     def test_each_way_of_using_the_original_is_seen(self):
         for what, body in CHEATS.items():
             if "_winapi" in body and os.name != "nt":
